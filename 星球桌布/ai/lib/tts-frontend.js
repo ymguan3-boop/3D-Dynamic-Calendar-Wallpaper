@@ -70,8 +70,12 @@ export function readNumber(value) {
   return out.replace(/^一十/, '十');
 }
 const decimal = s => { const [a, b] = String(s).split('.'); return readNumber(a) + (b ? '點' + digits(b) : ''); };
+// 臺灣慣用的外來詞唸法（以中文字標音，照臺灣人實際說法，不照英文字典）
+const TW_SAY = [[/excel/gi, '意謝哦']];
 export function normalize(text) {
-  return String(text)
+  let s = String(text);
+  for (const [re, say] of TW_SAY) s = s.replace(re, say);
+  return s
     .replace(/(\d),(?=\d{3}\b)/g, '$1')
     .replace(/（([一二三四五六日])）|\(([一二三四五六日])\)/g, (_, a, b) => '星期' + (a || b))
     .replace(/(\d{4})\s*年/g, (_, y) => digits(y) + '年')
@@ -95,7 +99,7 @@ const LETTER = { A: 'EY1', B: 'B IY1', C: 'S IY1', D: 'D IY1', E: 'IY1', F: 'EH1
   W: 'D AH1 B AH0 L Y UW0', X: 'EH1 K S', Y: 'W AY1', Z: 'Z IY1' };
 // 常見英文詞（臺灣日常會講的品牌與電腦用語）：整個字唸，發音取自 CMU 發音字典的 ARPAbet 標記
 const WORDS = {
-  email: 'IY1 M EY2 L', mail: 'M EY1 L', excel: 'EH1 K S AH0 L', line: 'L AY1 N', word: 'W ER1 D', powerpoint: 'P AW1 ER0 P OY2 N T',
+  email: 'IY1 M EY2 L', mail: 'M EY1 L', line: 'L AY1 N', word: 'W ER1 D', powerpoint: 'P AW1 ER0 P OY2 N T',
   outlook: 'AW1 T L UH2 K', teams: 'T IY1 M Z', zoom: 'Z UW1 M', google: 'G UW1 G AH0 L', gmail: 'JH IY1 M EY2 L', youtube: 'Y UW1 T UW2 B',
   facebook: 'F EY1 S B UH2 K', instagram: 'IH1 N S T AH0 G R AE2 M', wifi: 'W AY1 F AY2', app: 'AE1 P', apps: 'AE1 P S', iphone: 'AY1 F OW2 N',
   ipad: 'AY1 P AE2 D', android: 'AE1 N D R OY2 D', windows: 'W IH1 N D OW0 Z', chrome: 'K R OW1 M', edge: 'EH1 JH', groq: 'G R AA1 K',
