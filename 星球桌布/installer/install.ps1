@@ -17,7 +17,7 @@ try {
   }
 
   # 升級前備份：程式檔與資料各留一份（保留最近 3 次），可用 rollback.ps1 還原上一版程式
-  $Program = @('index.html', 'control.html', 'open-control.html', 'princess-chat.html', 'lpw.ps1', 'PlanetAi.cs', 'uninstall.ps1', 'rollback.ps1')
+  $Program = @('index.html', 'control.html', 'open-control.html', 'princess-chat.html', 'lpw.ps1', 'PlanetAi.cs', 'PlanetMemory.cs', 'uninstall.ps1', 'rollback.ps1')
   if (Test-Path (Join-Path $Dest 'lpw.ps1')) {
     $bkRoot = Join-Path $env:LOCALAPPDATA 'PlanetWallpaper-backup'
     $bk = Join-Path $bkRoot (Get-Date -Format 'yyyyMMdd-HHmmss')
@@ -30,7 +30,7 @@ try {
   }
 
   New-Item -ItemType Directory -Force $Dest | Out-Null
-  foreach ($f in 'index.html', 'control.html', 'open-control.html', 'lpw.ps1', 'PlanetAi.cs', 'uninstall.ps1', 'rollback.ps1') {
+  foreach ($f in 'index.html', 'control.html', 'open-control.html', 'lpw.ps1', 'PlanetAi.cs', 'PlanetMemory.cs', 'uninstall.ps1', 'rollback.ps1') {
     Copy-Item (Join-Path $Src $f) (Join-Path $Dest $f) -Force
   }
   # AI Lite：對話視窗、離線語音模型與函式庫（一般版沒有這些檔案，安裝一般版時移除）

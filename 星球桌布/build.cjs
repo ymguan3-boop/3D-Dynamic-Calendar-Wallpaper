@@ -83,7 +83,7 @@ function build(name, withAi) {
 
   const inst = path.join(root, 'installer');
   for (const f of ['lpw.ps1', 'install.ps1', 'uninstall.ps1', 'rollback.ps1']) writePs1(path.join(inst, f), path.join(out, f));
-  fs.copyFileSync(path.join(inst, 'PlanetAi.cs'), path.join(out, 'PlanetAi.cs'));
+  for (const f of ['PlanetAi.cs', 'PlanetMemory.cs']) fs.copyFileSync(path.join(inst, f), path.join(out, f));
   fs.writeFileSync(path.join(out, '安裝星球桌布.cmd'), fs.readFileSync(path.join(inst, 'install.cmd'), 'utf8').replace(/\r?\n/g, '\r\n'));
 
   const sums = [];

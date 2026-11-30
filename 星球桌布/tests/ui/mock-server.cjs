@@ -23,6 +23,14 @@ http.createServer((req, res) => {
       if (url === '/ai/cloud') return json({ reply: '這是測試用的假回覆喔【1†x】。', searched: !!body.search });
       if (url === '/ai/transcribe') return json({ text: '今天天气如何' });
       if (url === '/ai/voice') return json({ start: false });
+      // 記憶：記憶體內的假資料（只為測試頁面流程）
+      state.mem ||= [];
+      if (url === '/ai/memory/touch') return json({ days: 3, level: 1 });
+      if (url === '/ai/memory/stats') return json({ enabled: true, auto: false, items: state.mem.length, familiarity: { days: 3, level: 1 } });
+      if (url === '/ai/memory/add') { const it = { id: 'm' + state.mem.length, text: body.text, cat: 'A' }; state.mem.push(it); return json({ ok: true, id: it.id }); }
+      if (url === '/ai/memory/recall') { const q = String(body.q || ''); const items = state.mem.filter(m => [...m.text].filter(c => q.includes(c)).length >= 2).map(m => ({ ...m, score: 0.9 })); return json({ items: items.slice(0, body.k || 3) }); }
+      if (url === '/ai/memory/list') return json({ total: state.mem.length, items: state.mem });
+      if (url === '/ai/memory/delete') { const n = state.mem.length; state.mem = state.mem.filter(m => m.id !== body.id); return json({ ok: true, deleted: n - state.mem.length }); }
       json({ ok: true });
     }); return;
   }

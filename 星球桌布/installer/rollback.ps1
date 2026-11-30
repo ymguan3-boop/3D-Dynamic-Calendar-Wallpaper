@@ -11,11 +11,11 @@ $ans = [System.Windows.Forms.MessageBox]::Show("要把程式還原成 $($bk.Name
 if ($ans -ne 'Yes') { exit 0 }
 
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $App 'lpw.ps1') -Action stop
-$Program = @('index.html', 'control.html', 'open-control.html', 'princess-chat.html', 'lpw.ps1', 'PlanetAi.cs', 'uninstall.ps1')
+$Program = @('index.html', 'control.html', 'open-control.html', 'princess-chat.html', 'lpw.ps1', 'PlanetAi.cs', 'PlanetMemory.cs', 'uninstall.ps1')
 foreach ($f in $Program) {
   $from = Join-Path $bk.FullName $f; $to = Join-Path $App $f
   if (Test-Path $from) { Copy-Item $from $to -Force }
-  elseif ($f -eq 'princess-chat.html' -or $f -eq 'PlanetAi.cs') { Remove-Item $to -Force -ErrorAction SilentlyContinue }
+  elseif ($f -eq 'princess-chat.html' -or $f -eq 'PlanetAi.cs' -or $f -eq 'PlanetMemory.cs') { Remove-Item $to -Force -ErrorAction SilentlyContinue }
 }
 $lib = Join-Path $bk.FullName 'ai\lib'
 if (Test-Path $lib) { Remove-Item (Join-Path $App 'ai\lib') -Recurse -Force -ErrorAction SilentlyContinue; Copy-Item $lib (Join-Path $App 'ai\lib') -Recurse -Force }

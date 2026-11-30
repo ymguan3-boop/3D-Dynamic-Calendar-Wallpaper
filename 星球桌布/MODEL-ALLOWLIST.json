@@ -1,0 +1,30 @@
+{
+  "version": "v4.4-lite",
+  "updated": "2026-11-30",
+  "policy": [
+    "Groq 是唯一選用的雲端 AI；只在 Groq AI（私人）模式、使用者自備金鑰並逐次同意後使用。",
+    "程式每 6 小時讀取 Groq 官方模型清單（GET https://api.groq.com/openai/v1/models），與本清單取交集；不在清單內的模型一律不呼叫。",
+    "不使用 OpenRouter 自動路由、Cloudflare 中繼或其他雲端服務。端點寫死在 installer/PlanetAi.cs，沒有任何設定可以改。",
+    "免費資格不假設永久存在：429 或超過本機上限（聊天每分鐘 10 次、每日 300 次；語音辨識每分鐘 10 次、每日 200 次）時改回本機 L1，Groq 回 429 後暫停一分鐘。",
+    "本機生成模型（L2）：這台電腦沒有已安裝且相容的本機 LLM（Edge 158 未提供 Prompt API），所以本版不啟用；不會自動下載任何模型。"
+  ],
+  "chat": [
+    { "id": "openai/gpt-oss-120b", "developer": "OpenAI", "base": "gpt-oss-120b（開放權重，Apache-2.0）", "provider": "Groq", "use": "聊天、需要上網查詢的問題（browser_search）", "order": 1,
+      "freeTier": "Groq 免費方案速率表列出 30 RPM／1K RPD／8K TPM（2026-11-27 查閱 console.groq.com/docs/rate-limits）", "verifiedAvailable": "2026-11-30 實際呼叫成功" },
+    { "id": "openai/gpt-oss-20b", "developer": "OpenAI", "base": "gpt-oss-20b（開放權重，Apache-2.0）", "provider": "Groq", "use": "第一個模型失敗或限流時的備援；支援 browser_search", "order": 2,
+      "freeTier": "免費方案速率表列出 30 RPM／1K RPD／8K TPM（2026-11-27）", "verifiedAvailable": "列在 2026-11-30 取得的官方清單；本版未單獨實測" },
+    { "id": "qwen/qwen3.8-27b", "developer": "Alibaba Qwen", "base": "Qwen3.8-27B", "provider": "Groq", "use": "僅一般聊天的第三順位備援（不用於上網查詢）", "order": 3,
+      "freeTier": "免費方案速率表列出 30 RPM／1K RPD／8K TPM（2026-11-27）；Groq 標為 Preview 模型，可能隨時下架", "verifiedAvailable": "未實測" }
+  ],
+  "speechToText": [
+    { "id": "whisper-large-v3", "developer": "OpenAI", "base": "Whisper large-v3（MIT）", "provider": "Groq", "order": 1,
+      "freeTier": "免費方案 20 RPM／2K RPD／7.2K ASH（2026-11-27）", "verifiedAvailable": "2026-11-27、11-30 實測 240 段合成語音，全部成功" },
+    { "id": "whisper-large-v3-turbo", "developer": "OpenAI", "base": "Whisper large-v3 turbo（MIT）", "provider": "Groq", "order": 2,
+      "freeTier": "免費方案 20 RPM／2K RPD／7.2K ASH（2026-11-27）", "verifiedAvailable": "未實測（只在第一個不可用時使用）" }
+  ],
+  "removed": [
+    { "id": "llama-3.3-70b-versatile", "reason": "Groq 已於 2026-08-16 對免費與開發者方案停用；舊版實測回傳 404" },
+    { "id": "groq/compound, groq/compound-mini", "reason": "Groq 已於 2026-09-21 停用" }
+  ],
+  "dataPolicy": "送出的資料與 Groq 的保存方式依 Groq 服務條款與隱私權政策（https://groq.com/privacy-policy/）；本程式未逐條驗證其內容。送出內容的範圍見 SECURITY.md「Groq AI 模式送出的資料」。"
+}

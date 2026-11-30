@@ -11,7 +11,7 @@ if (-not (Test-Path $key)) { throw 'no saved Groq key' }
 
 $t = [IO.File]::ReadAllText((Join-Path $Source 'lpw.ps1'), [Text.Encoding]::UTF8)
 $a = $t.IndexOf("`$lpwSource = @'"); $a = $t.IndexOf("`n", $a) + 1; $b = $t.IndexOf("`n'@", $a)
-$lines = ($t.Substring($a, $b - $a) + "`n" + [IO.File]::ReadAllText((Join-Path $Source 'PlanetAi.cs'), [Text.Encoding]::UTF8)) -split "`r?`n"
+$lines = ($t.Substring($a, $b - $a) + "`n" + [IO.File]::ReadAllText((Join-Path $Source 'PlanetAi.cs'), [Text.Encoding]::UTF8) + "`n" + $(if (Test-Path (Join-Path $Source 'PlanetMemory.cs')) { [IO.File]::ReadAllText((Join-Path $Source 'PlanetMemory.cs'), [Text.Encoding]::UTF8) } else { '' })) -split "`r?`n"
 $usings = @($lines | Where-Object { $_ -match '^using [A-Za-z0-9_.]+;\s*$' } | ForEach-Object { $_.Trim() } | Sort-Object -Unique)
 $code = @($lines | Where-Object { $_ -notmatch '^using [A-Za-z0-9_.]+;\s*$' })
 Add-Type -TypeDefinition (($usings + $code) -join "`n") -ReferencedAssemblies System.Security, System.Web.Extensions

@@ -1911,7 +1911,7 @@ addEventListener('storage', e => { if (e.key === CAL_KEY) renderCal(true); });
 
 /* ---------- 小公主說話：對話視窗播放語音時，桌布同步表情與動作 ---------- */
 if (desktopToken) {
-  let lastSeq = -1, speakingNow = false, feedBusy = false;
+  let lastSeq = -1, speakingNow = false, feedBusy = false, lastState = 'idle', lastEnvAt = 0;
   async function pollFeed() {
     if (feedBusy || document.hidden) return;
     feedBusy = true;
@@ -1923,6 +1923,14 @@ if (desktopToken) {
       prince.onPhone = !!f.onPhone;
       const sp = f.speech;
       if (!sp || typeof sp.seq !== 'number' || Date.now() - sp.at > 60000) return;
+      // 對話狀態：聆聽時好奇地看著、思考時眼睛亮亮的（每台螢幕各自播放動作，聲音只在對話視窗播一次）
+      if (sp.state !== lastState) {
+        lastState = sp.state;
+        if (prince.model && sp.state === 'listening') prince.model.express('wow', 30);
+        else if (prince.model && sp.state === 'thinking') prince.model.express('star', 20);
+        else if (prince.model && sp.state === 'idle' && !sp.speaking) prince.model.express('idle', .1);
+      }
+      if (sp.env && sp.envAt !== lastEnvAt && prince.model?.setMouth) { lastEnvAt = sp.envAt; prince.model.setMouth(sp.env, performance.now() - Math.max(0, Date.now() - sp.envAt)); }
       if (sp.seq === lastSeq && sp.speaking === speakingNow) {
         if (speakingNow && prince.model) prince.model.express('talk', 1.2);   // 播放中持續張嘴說話
         return;
@@ -1933,7 +1941,7 @@ if (desktopToken) {
         if (prince.model) prince.model.express('talk', 1.2);
         if (fresh && sp.gesture) princeDo(sp.gesture, 2.6);
       } else {
-        if (prince.model) prince.model.express(sp.emotion || 'happy', 2.4);
+        if (prince.model) { prince.model.setMouth?.(null); prince.model.express(sp.emotion || 'happy', 2.4); }
       }
     } catch (e) { /* 服務暫停時下次再試 */ }
     finally { feedBusy = false; }

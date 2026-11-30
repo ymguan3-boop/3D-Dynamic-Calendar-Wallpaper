@@ -7,6 +7,11 @@ import { classify, normalize, describeDate, describeTime, ymd, WEEK_NAME } from 
 export const ACTIONS = ['none', 'calendar_query', 'calendar_add', 'calendar_update', 'calendar_delete'];
 export const EMOTIONS = ['idle', 'blink', 'happy', 'talk', 'shy', 'star', 'sad', 'wow'];
 const pick = (a, r = Math.random) => a[Math.floor(r() * a.length)];
+// 熟悉度越高，小公主願意分享的星球故事越多（0 級 2 則，最多 6 則）；沒來聊天也不會減少
+const STORIES = ['昨晚有一顆流星掉到火山旁邊，狐狸跑去看，結果只撿到一顆亮亮的小石頭，牠開心了一整天！', '有一隻小鳥每天早上都會停在我的頭上唱歌，我都不敢亂動，怕牠飛走～',
+  '跟你說一個秘密喔：玫瑰其實很怕冷，晚上我都會偷偷幫她把玻璃罩擦亮一點。', '小火山打嗝的時候會冒出一個煙圈，綿羊每次都想去咬，結果咬到一口空氣，好好笑！',
+  '我最喜歡在路燈亮起來的時候，坐在椅子上看流星。每看到一顆，我就會想到一個想跟你說的話。', '其實我偷偷幫每顆星星取了名字，最亮的那顆，就叫做你的名字喔，嘿嘿。'];
+const STORY_UNLOCK = [2, 3, 4, 6];
 
 /* 開啟 Groq 時哪些話交給雲端。行事曆的新增、修改、刪除、查詢一律留在本機。 */
 const CHAT_MARK = /多少|幾度|嗎|吗|呢|什麼|什么|怎麼|怎么|如何|為什麼|为什么|哪|誰|谁|推薦|推荐|適合|适合|好不好|要不要|可不可以|會不會|請問|聊|覺得|觉得|幫我查|帮我查|查一下|告訴我|告诉我/;
@@ -67,6 +72,8 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
   let ask = null;          // 等待補充：{ kind:'title'|'date'|'weekday'|'choose'|'time', draft, choices }
   let muted = false, dnd = false;
   const greetLog = [];     // 主動問候的時間（冷卻用）
+  let familiarity = 0;     // 0–3：使用者主動來聊天的天數換算，只會解鎖話題，不會扣分
+  let quiet = { on: true, start: 23, end: 7 };   // 睡眠時段：不主動問候
 
   const R = (reply, emotion = 'talk', extra = {}) => ({ reply, emotion, gesture: extra.gesture || '', action: extra.action || 'none', source: extra.source || 'L1', ...extra });
   const clear = () => { pending = null; ask = null; };
@@ -170,6 +177,40 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     return R(`${done}！${eventLine(p.event)}。`, 'happy', { gesture: p.op === 'add' ? 'thumb' : '', action: 'calendar_' + p.op, event: p.event, committed: true });
   }
 
+  /* ---------- 長期記憶（本機加密；不送雲端） ---------- */
+  const MEM_ERR = { memory_full: '我的記憶本已經滿了，請到管理視窗整理一下記憶，再請我記喔。', memory_disabled: '記憶功能目前關著喔，可以在管理視窗的「對話」打開。', bad_text: '這句話我記不下來耶，可以換個說法嗎？' };
+  async function memoryAdd(text) {
+    if (!api.memory) return R('我現在沒辦法記東西耶。', 'sad');
+    try {
+      const r = await api.memory('add', { text: toTraditional(text), confirmed: true });
+      if (r.conflict) return R(`我記下了「${text}」，不過這跟我之前記得的事情好像相反，請到管理視窗確認要留哪一個喔。`, 'wow', { memory: true });
+      return R(r.merged ? `這個我之前就記得了，已經幫你更新囉：「${text}」。` : `好喔，我記住了：「${text}」。想修改或刪除的話，可以到管理視窗的「對話」。`, 'happy', { gesture: 'thumb', memory: true });
+    } catch (e) { return R(MEM_ERR[e.code] || '記憶本暫時打不開，等一下再試試看。', 'sad'); }
+  }
+  async function memoryQuery(text) {
+    if (!api.memory) return R('我現在想不起來耶。', 'sad');
+    try {
+      let items = (await api.memory('recall', { q: text, k: 3 })).items || [];
+      if (!items.length && /什麼|什么|哪些|關於我|关于我/.test(text)) items = ((await api.memory('list', {})).items || []).filter(i => i.cat === 'S' || i.cat === 'A').slice(0, 3);
+      if (!items.length) return R('我還沒有記得跟這個有關的事情耶。你可以跟我說「記住……」，我就會記下來喔。', 'shy', { memory: true });
+      return R(`我記得${items.length > 1 ? '這些' : ''}喔：${items.map(i => `「${i.text}」`).join('、')}。`, 'happy', { memory: true });
+    } catch (e) { return R(MEM_ERR[e.code] || '我現在想不起來，等一下再問我好嗎？', 'sad'); }
+  }
+  async function memoryForget(text) {
+    if (!api.memory) return R('我現在沒辦法整理記憶耶。', 'sad');
+    try {
+      const hit = (await api.memory('recall', { q: text || '', k: 1 })).items?.[0];
+      if (!hit) return R('我沒有記得這件事喔，不用擔心。', 'happy');
+      pending = { kind: 'confirm', op: 'memdel', id: hit.id, requestId: 'mem-' + hit.id, summary: `忘記「${hit.text}」` };
+      return R(`要我忘記「${hit.text}」嗎？忘記之後就找不回來了喔。`, 'sad', { confirm: { requestId: pending.requestId, summary: pending.summary } });
+    } catch (e) { return R(MEM_ERR[e.code] || '記憶本暫時打不開，等一下再試試看。', 'sad'); }
+  }
+  async function commitForget() {
+    const p = pending; pending = null;
+    try { await api.memory('delete', { id: p.id }); return R('好，我已經忘記了。', 'shy', { memory: true }); }
+    catch { return R('沒有刪掉耶，請到管理視窗刪除看看。', 'sad'); }
+  }
+
   /* ---------- 補充問答 ---------- */
   async function continueAsk(text, p) {
     const a = ask;
@@ -235,8 +276,8 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     const p = classify(text, { now: now(), pending: !!pending });
     if (p.intent === 'empty') return R('我在聽喔，想跟我說什麼呢？', 'happy');
     if (pending) {
-      if (p.intent === 'confirm_yes') return commitPending();
-      if (p.intent === 'confirm_no') { const op = pending.op; clear(); return R(op === 'add' ? '好喔，那就先不記囉。' : '好喔，那就保持原樣不改囉。', 'happy'); }
+      if (p.intent === 'confirm_yes') return pending.op === 'memdel' ? commitForget() : commitPending();
+      if (p.intent === 'confirm_no') { const op = pending.op; clear(); return R(op === 'memdel' ? '好喔，那我繼續記得。' : op === 'add' ? '好喔，那就先不記囉。' : '好喔，那就保持原樣不改囉。', 'happy'); }
       pending = null;     // 換了話題：放棄這次確認，不寫入
     }
     if (ask) {
@@ -254,6 +295,9 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
         if (!LOCAL_FALLBACK.includes(p.intent)) return R(r.failed, 'sad');
       }
     }
+    if (p.intent === 'memory_add') return memoryAdd(p.memText);
+    if (p.intent === 'memory_query') return memoryQuery(p.memText);
+    if (p.intent === 'memory_forget') return memoryForget(p.memText);
     switch (p.intent) {
       case 'calendar_add': return addFlow(p);
       case 'calendar_query': return queryReply(p);
@@ -274,18 +318,25 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
       case 'dnd_on': dnd = true; return R('好，我不會主動打擾你，有事再叫我。', 'shy', { dnd: true });
       case 'dnd_off': dnd = false; return R('勿擾已經關掉了，我會偶爾跟你打招呼喔。', 'happy', { dnd: false });
       case 'feeling': return R(pick(['我今天很好！看到你來就更開心了。辛苦了，要不要喝口水休息一下？', '累了就休息一下吧，星球上的玫瑰也在陪你喔。'], random), 'shy');
-      case 'story': return R(pick(['昨晚有一顆流星掉到火山旁邊，狐狸跑去看，結果只撿到一顆亮亮的小石頭，牠開心了一整天！', '有一隻小鳥每天早上都會停在我的頭上唱歌，我都不敢亂動，怕牠飛走～'], random), 'star', { gesture: 'stars' });
+      case 'story': return R(pick(STORIES.slice(0, STORY_UNLOCK[familiarity]), random), 'star', { gesture: 'stars' });
       case 'praise': return R(pick(['被你這樣說，我會害羞啦……', '嘿嘿，謝謝你！'], random), 'shy');
       case 'outside_info': return R('我現在是離線模式，看不到天氣和新聞耶。到管理視窗的「對話」開啟 Groq AI，我就可以幫你上網查囉！行程的事現在就能幫你看喔。', 'sad');
     }
     const g = await generative(text);
     if (g) return g;
+    if (api.memory) {
+      try {
+        const hit = (await api.memory('recall', { q: text, k: 1 })).items?.[0];
+        if (hit && hit.score >= 0.6) return R(`我記得你說過：「${hit.text}」。`, 'shy', { source: 'L1', memory: true });
+      } catch { /* 記憶沒開也沒關係 */ }
+    }
     return R(`欸，我還聽不太懂這句話耶……${pick(['可以問我行程，或是星球上有哪些居民喔。', '要不要試試看「明天有什麼行程」？'], random)}`, 'wow');
   }
 
   /* 主動問候：預設冷卻 15 分鐘、每小時最多 2 次；勿擾時不問候 */
+  function inQuiet(h) { return quiet.on && (quiet.start > quiet.end ? (h >= quiet.start || h < quiet.end) : (h >= quiet.start && h < quiet.end)); }
   function proactiveGreeting(cooldownMin = 15, perHour = 2) {
-    if (dnd) return null;
+    if (dnd || perHour <= 0 || inQuiet(now().getHours())) return null;
     const t = now().getTime();
     while (greetLog.length && t - greetLog[0] > 3600e3) greetLog.shift();
     if (greetLog.length >= perHour) return null;
@@ -296,8 +347,10 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
 
   return {
     handle, proactiveGreeting,
-    confirm: () => pending ? commitPending() : Promise.resolve(R('現在沒有需要確認的事情喔。')),
-    cancel: () => { const had = !!pending; clear(); return R(had ? '好喔，已經取消了，行程沒有變動。' : '好的喔。', 'happy'); },
+    confirm: () => pending ? (pending.op === 'memdel' ? commitForget() : commitPending()) : Promise.resolve(R('現在沒有需要確認的事情喔。')),
+    set familiarity(v) { familiarity = Math.max(0, Math.min(3, v | 0)); }, get familiarity() { return familiarity; },
+    set quietHours(v) { quiet = { ...quiet, ...v }; },
+    cancel: () => { const had = pending; clear(); return R(had ? (had.op === 'memdel' ? '好喔，那我繼續記得。' : '好喔，已經取消了，行程沒有變動。') : '好的喔。', 'happy'); },
     forgetChat,
     get pending() { return pending ? { ...pending, token: undefined } : null; },
     get muted() { return muted; }, set muted(v) { muted = !!v; },

@@ -65,7 +65,8 @@ test('跨來源：其他 Origin 或 cross-site 的 API 請求被拒絕，回應�
 test('工作階段金鑰：缺少或錯誤時，資料與 AI 介面都拒絕', opts, async () => {
   const wrong = token.replace(/.$/, c => (c === '0' ? '1' : '0'));
   for (const [m, p] of [['GET', '/data'], ['POST', '/data'], ['GET', '/ai/calendar'], ['GET', '/ai/status'], ['POST', '/ai/calendar/propose'],
-                        ['POST', '/ai/calendar/commit'], ['POST', '/ai/mode'], ['POST', '/ai/settings'], ['POST', '/ai/cloud'], ['GET', '/manager-state']]) {
+                        ['POST', '/ai/calendar/commit'], ['POST', '/ai/mode'], ['POST', '/ai/settings'], ['POST', '/ai/cloud'], ['GET', '/manager-state'],
+                        ['GET', '/ai/memory/stats'], ['POST', '/ai/memory/list'], ['POST', '/ai/memory/add'], ['POST', '/ai/memory/export'], ['POST', '/ai/transcribe']]) {
     for (const h of [{}, { 'X-Planet-Session': wrong }, { 'X-Planet-Session': '' }]) {
       const r = await req(m, p, { headers: { ...h, 'X-Planet-Manager': '1', 'Sec-Fetch-Site': 'same-origin' }, body: m === 'POST' ? {} : undefined });
       assert.equal(r.status, 403, `${m} ${p} ${JSON.stringify(h)}`);
@@ -121,10 +122,21 @@ test('輸入驗證：注入、控制字元、錯誤日期、錯誤動作、過�
   catch (e) { bigStatus = e.code; }
   assert.ok(bigStatus === 400 || bigStatus === 'ECONNRESET' || bigStatus === 'EPIPE', String(bigStatus));
   assert.equal((await calendar()).rev, before);
-  // 公務模式不能被前端切換到未授權的模式
-  assert.equal((await req('POST', '/ai/mode', { headers: S(), body: { mode: 'personal', consent: true } })).status, 403);
+  // 公務模式不能被前端繞過：沒有同意不能切到 Groq（已存金鑰時回 400，沒有金鑰回 403），裝置模式一律拒絕
+  const pm = await req('POST', '/ai/mode', { headers: S(), body: { mode: 'personal' } });
+  assert.ok(pm.status === 400 || pm.status === 403, String(pm.status));
+  assert.equal((await calendar()) !== null, true);
+  // 錄音上傳在公務模式被服務端拒絕（不只靠前端）
+  if ((await req('GET', '/ai/status', { headers: S() })).json.mode === 'official') {
+    assert.equal((await req('POST', '/ai/transcribe', { headers: S(), body: { audio: 'UklGRg==' } })).status, 403);
+  }
+  // 雲端端點固定為 Groq，設定介面不能改
+  const before = (await req('GET', '/ai/status', { headers: S() })).text;
+  await req('POST', '/ai/settings', { headers: S(), body: { cloudUrl: 'https://evil.example/v1', groqUrl: 'https://evil.example', endpoint: 'https://evil.example' } });
+  assert.equal((await req('GET', '/ai/status', { headers: S() })).text.includes('evil.example'), false);
+  void before;
   assert.equal((await req('POST', '/ai/mode', { headers: S(), body: { mode: 'device' } })).status, 403);
-  assert.equal((await req('POST', '/ai/cloud', { headers: S(), body: { text: 'hi' } })).status, 403);
+  if ((await req('GET', '/ai/status', { headers: S() })).json.mode === 'official') assert.equal((await req('POST', '/ai/cloud', { headers: S(), body: { text: 'hi' } })).status, 403);
 });
 
 test('確認權杖：未確認不寫入、錯誤權杖拒絕、重送不重複寫入、版本衝突拒絕', opts, async () => {
@@ -168,4 +180,40 @@ test('確認權杖：未確認不寫入、錯誤權杖拒絕、重送不重複�
   assert.equal((await req('POST', '/ai/calendar/commit', { headers: S(), body: { requestId: idD, confirmToken: pd.json.confirmToken } })).status, 200);
   for (let i = 0; i < 20; i++) { await new Promise(f => setTimeout(f, 250)); if (!(await calendar()).events.some(e => e.id === ev.id)) break; }
   assert.ok(!(await calendar()).events.some(e => e.id === ev.id), 'test event removed');
+});
+
+test('私人記憶：服務端加密，紀錄檔不含內容，刪除後找不到（合成資料）', opts, async () => {
+  const st = await req('GET', '/ai/memory/stats', { headers: S() });
+  if (st.status !== 200 || !st.json.enabled) return;
+  const mark = 'T04合成記憶' + Date.now().toString(36);
+  const add = await req('POST', '/ai/memory/add', { headers: S(), body: { text: '我喜歡' + mark, cat: 'A' } });
+  assert.equal(add.status, 200, add.text);
+  const fs = await import('node:fs'), path = await import('node:path');
+  const root = path.join(process.env.LOCALAPPDATA, 'PlanetWallpaper');
+  const dat = fs.readFileSync(path.join(root, 'memory', 'memory.dat'));
+  assert.equal(dat.subarray(0, 6).toString('ascii'), 'PWMEM1');
+  assert.equal(dat.toString('utf8').includes(mark), false, 'memory file must not contain plaintext');
+  assert.equal((await req('POST', '/ai/memory/recall', { headers: S(), body: { q: mark } })).json.items.length, 1);
+  assert.equal((await req('POST', '/ai/memory/delete', { headers: S(), body: { id: add.json.id } })).status, 200);
+  assert.equal((await req('POST', '/ai/memory/recall', { headers: S(), body: { q: mark } })).json.items.length, 0);
+  for (const f of ['ai-log.txt', 'wallpaper-log.txt']) {
+    const p = path.join(root, f); if (fs.existsSync(p)) assert.equal(fs.readFileSync(p, 'utf8').includes(mark), false, f);
+  }
+});
+
+test('金鑰沒有明文：安裝資料夾、紀錄檔、設定檔都找不到 gsk_', opts, async () => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const root = path.join(process.env.LOCALAPPDATA, 'PlanetWallpaper');
+  const hits = [];
+  (function walk(d, depth) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { if (depth < 2 && !/profile|backup-before/i.test(e.name)) walk(p, depth + 1); continue; }
+      if (fs.statSync(p).size > 50e6) continue;
+      if (/gsk_[A-Za-z0-9]{20,}/.test(fs.readFileSync(p).toString('latin1'))) hits.push(path.relative(root, p));
+    }
+  })(root, 0);
+  assert.deepEqual(hits, []);
+  const st = await req('GET', '/ai/status', { headers: S() });
+  assert.equal(/gsk_/.test(st.text), false, 'status must not expose the key');
 });

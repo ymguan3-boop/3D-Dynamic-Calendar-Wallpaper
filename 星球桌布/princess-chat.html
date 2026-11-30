@@ -79,7 +79,7 @@
     <select id="voiceStyle">
       <option value="cute">小公主可愛聲（本機・AI 合成）</option>
       <option value="local">輕柔女聲（本機）</option>
-      <option value="natural">臺灣自然女聲（線上）</option>
+      <option value="natural">臺灣自然女聲（線上，僅 Groq 模式）</option>
     </select>
     <button type="button" class="chip" id="voicePreview">試聽</button>
   </div>
@@ -105,16 +105,29 @@ const ERR = {
   invalid_token: '確認已失效，請再說一次', token_expired: '確認已超過 2 分鐘，請再說一次', calendar_changed: '行事曆剛剛被改過，請再說一次',
   wallpaper_offline: '桌布沒有執行', queue_unavailable: '桌布忙碌中，請稍後再試', too_many_pending: '待確認的事情太多了'
 };
+const cloudAborts = new Set();      // 進行中的雲端請求（切回公務模式時全部取消）
 async function call(path, body) {
-  const r = await fetch(path, body === undefined ? { headers: H, cache: 'no-store' } : { method: 'POST', headers: H, body: JSON.stringify(body) });
+  const ctl = /^\/ai\/(cloud|transcribe)$/.test(path) ? new AbortController() : null;
+  if (ctl) cloudAborts.add(ctl);
+  let r;
+  try { r = await fetch(path, body === undefined ? { headers: H, cache: 'no-store' } : { method: 'POST', headers: H, body: JSON.stringify(body), signal: ctl?.signal }); }
+  catch (e) { if (ctl?.signal.aborted) throw Object.assign(new Error('已切回公務模式'), { code: 'cloud_disabled' }); throw e; }
+  finally { if (ctl) cloudAborts.delete(ctl); }
   let j = {}; try { j = await r.json(); } catch { j = {}; }
   if (!r.ok) throw Object.assign(new Error(ERR[j.error] || '本機服務沒有回應'), { code: j.error });
   return j;
 }
 
 let status = { mode: 'official', settings: {} };
+let lastMode = 'official';
 async function refreshStatus() {
   try { status = await call('/ai/status'); } catch { status = { mode: 'official', settings: {} }; }
+  if (status.mode !== 'personal' && lastMode === 'personal') {
+    for (const c of cloudAborts) c.abort();
+    ai.forgetChat();
+    if (voice && !voice.localService) stopSpeech();
+  }
+  lastMode = status.mode;
   const b = $('modeBadge');
   b.textContent = status.mode === 'personal' ? 'Groq AI' : '本機模式・離線';
   b.classList.toggle('warn', status.mode === 'personal');
@@ -146,6 +159,7 @@ const ai = createPrincessAI({
       const st = await refreshStatus();
       return { mode: st.mode, cloud: st.mode === 'personal' && st.cloudAllowed && st.cloudConfigured };
     },
+    memory: (op, body) => op === 'stats' ? call('/ai/memory/stats') : call('/ai/memory/' + op, body || {}),
     async cloud(text, opts) { return (await call('/ai/cloud', { text, search: !!opts?.search, history: opts?.history || [] })).reply; }
   }
 });
@@ -162,13 +176,17 @@ function pickVoice() {
   const all = speechSynthesis.getVoices().filter(v => /^zh[-_]TW/i.test(v.lang));
   const local = all.filter(v => v.localService);
   const style = $('voiceStyle').value;
-  const natural = style === 'natural' && !status.locked && status.cloudAllowed !== false;
+  // 線上自然女聲只在 Groq AI（私人）模式、且原則允許時可用；公務模式一律使用本機聲線
+  const onlineAllowed = status.mode === 'personal' && !status.locked && status.cloudAllowed !== false;
+  $('voiceStyle').querySelector('[value=natural]').disabled = !onlineAllowed;
+  const natural = style === 'natural' && onlineAllowed;
   const online = natural && (all.find(v => !v.localService && /HsiaoYu|曉雨/i.test(v.name)) ||
     all.find(v => !v.localService && /HsiaoChen|曉臻/i.test(v.name)));
   voice = online || local.find(v => /Yating|雅婷/i.test(v.name)) || local.find(v => /Hanhan|涵涵/i.test(v.name)) || null;
   const label = voice?.name.replace(/^Microsoft\s*/, '').split(' - ')[0];
   $('voiceNote').textContent = style === 'cute' && !cuteBroken ? '目前聲線：小公主可愛聲（本機 AI 合成語音，不連網路）' :
     !voice ? '目前沒有可用的臺灣中文女聲。' :
+    style === 'natural' && !onlineAllowed ? '公務模式不使用線上聲線，目前使用 ' + (style === 'natural' && !cuteBroken ? '本機 ' + label : label) + '。' :
     natural && !online ? 'Edge 尚未提供臺灣自然女聲，目前使用 ' + label + '（本機）。' :
     '目前聲線：' + label + (online ? '（線上自然女聲，朗讀文字會送到 Microsoft）' : '（本機）');
 }
@@ -180,8 +198,17 @@ $('voiceStyle').onchange = () => {
 };
 $('voicePreview').onclick = () => speak({ reply: '早安唷！星球上的大家都很好喔，要不要來看一下今天的行程啊？', emotion: 'happy' });
 speechSynthesis.addEventListener('voiceschanged', pickVoice);
-function feed(text, emotion, gesture, speaking) {
-  call('/ai/speech', { seq: speakSeq, text, emotion, gesture, speaking }).catch(() => {});
+function feed(text, emotion, gesture, speaking, extra) {
+  call('/ai/speech', { seq: speakSeq, text, emotion, gesture, speaking, state: speaking ? 'speaking' : dialogState, ...extra }).catch(() => {});
+}
+// 對話狀態 listening / thinking / speaking / idle，同步給桌布；都可以用 Esc 取消
+let dialogState = 'idle';
+function setState(s) { if (s === dialogState) return; dialogState = s; feed('', 'idle', '', false); }
+// 每 50 毫秒一格的音量（0–100），桌布依此開合嘴巴（參考 XiaokeAI lipsync：RMS 放大後平滑）
+function envelope(x, rate) {
+  const step = Math.round(rate * 0.05), out = [];
+  for (let i = 0; i < x.length; i += step) { let s = 0, n = Math.min(step, x.length - i); for (let j = 0; j < n; j++) s += x[i + j] * x[i + j]; out.push(Math.min(100, Math.round(Math.sqrt(s / n) * 4 * 100))); }
+  return out.slice(0, 800);
 }
 
 function synth(text) {
@@ -220,11 +247,11 @@ async function speakCute(r, seq) {
       source.buffer = buffer; source.connect(audioCtx.destination);
       const ended = new Promise(done => { source.onended = done; });
       source.start();
-      if (seq === speakSeq) feed(r.reply, r.emotion, r.gesture, true);
+      if (seq === speakSeq) feed(r.reply, r.emotion, r.gesture, true, { env: envelope(out.samples, out.rate) });
       await ended;
       if (me.stopped) return;
     }
-    if (seq === speakSeq) feed(r.reply, r.emotion, r.gesture, false);
+    if (seq === speakSeq) { dialogState = 'idle'; feed(r.reply, r.emotion, r.gesture, false); }
   } catch (e) {
     if (me.stopped) return;
     cuteBroken = true; freeTts(); pickVoice();                     // 合成失敗就改用 Windows 聲線，不讓小公主沒聲音
@@ -308,14 +335,16 @@ let busy = false;
 async function run(fn, echo) {
   if (busy) return; busy = true;
   if (activeCard && echo == null) lock(activeCard);
+  setState('thinking');
   try { const r = await fn(); if (r) show(r); }
   catch (e) { add('her', '我剛剛出了點問題：' + (e.message || '未知錯誤')); }
-  finally { busy = false; }
+  finally { busy = false; if (!playing && !utterance) setState('idle'); }
 }
 function send(text) {
   text = String(text || '').trim(); if (!text || busy) return;
   add('me', text);
   if (activeCard) { lock(activeCard); activeCard = null; }
+  touchFamiliarity();
   run(() => ai.handle(text));
 }
 $('form').onsubmit = e => { e.preventDefault(); const t = $('text').value; $('text').value = ''; send(t); };
@@ -421,6 +450,7 @@ async function startRec() {
     if (!cloud) r.attach().catch(() => { if (rec === r) { stopRec(true); add('her', '語音辨識沒有辦法啟動，可以改用打字跟我說話喔。'); } });
     r.timer = setTimeout(() => stopRec(false), MAX_SEC * 1000);
     mic.classList.remove('busy'); mic.classList.add('rec'); mic.textContent = handsFree ? '● 聆聽中，停頓後送出' : '● 放開送出';
+    setState('listening');
     $('live').textContent = cloud ? '請說（用 Groq 辨識）…' : '請說…';
   } catch (e) {
     if (stream) stream.getTracks().forEach(t => t.stop());
@@ -442,7 +472,7 @@ async function stopRec(cancel) {
   try { r.src.disconnect(); r.node.disconnect(); } catch {}
   r.stream.getTracks().forEach(t => t.stop());
   r.ctx.close();
-  rec = null; resetMic();
+  rec = null; resetMic(); setState(cancel ? 'idle' : 'thinking');
   if (cancel) { r.session?.remove(); r.chunks = []; $('live').textContent = '已取消，沒有送出。'; scheduleFree(); return; }
   const mic = $('mic'); mic.classList.add('busy'); mic.textContent = '辨識中…'; preparing = true; $('live').textContent = '辨識中…';
   let text = '', note = '';
@@ -475,8 +505,10 @@ addEventListener('pagehide', () => { if (rec) stopRec(true); stopSpeech(); freeT
 await refreshStatus();
 pickVoice();
 if (!status.cloudSttActive) ensureModel().then(scheduleFree).catch(() => { $('live').textContent = '語音模型未就緒，按麥克風可重試。'; });
+let statusTick = 0;
 async function checkVoiceRequest() {
   try {
+    if (++statusTick % 5 === 0) await refreshStatus();      // 約每 3 秒確認模式：管理視窗切回公務模式時立即生效
     if (!document.hidden) {
       const r = await call('/ai/voice',{});
       if (r.start && !preparing && !rec && !busy) {
@@ -493,6 +525,11 @@ try {
   greetOk = !ai.dnd && g.length < per && !(g.length && Date.now() - g[g.length - 1] < cool);
   if (greetOk) localStorage.setItem('princess-chat-greet', JSON.stringify([...g, Date.now()]));
 } catch {}
+// 熟悉度（使用者自己來聊天的天數）與睡眠時段
+let touched = false;
+async function touchFamiliarity() { if (touched) return; touched = true; try { ai.familiarity = (await call('/ai/memory/touch', {})).level || 0; } catch {} }
+try { ai.familiarity = (await call('/ai/memory/stats')).familiarity?.level || 0; } catch {}
+ai.quietHours = { on: status.settings?.quietHours !== false };
 const hello = greetOk ? ai.proactiveGreeting(0, 99) : null;
 if (hello) add('her', hello.reply);
 else add('her', '我在這裡喔，想聊什麼呢？');

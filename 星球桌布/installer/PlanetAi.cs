@@ -46,6 +46,8 @@ public static class PlanetAi {
     TrimLog(14);
     LoadSettings();
     MigrateData();
+    PlanetMemory.Log = Log;
+    try { PlanetMemory.Init(dir); } catch { Log("memory.init_error"); }
     Log("service.start lock=" + (LockOfficial ? 1 : 0) + " device=" + (AllowDevice ? 1 : 0) + " cloud=" + (AllowCloud ? 1 : 0) + " cloudUrl=" + (HasKey ? 1 : 0));
   }
 
@@ -185,7 +187,7 @@ public static class PlanetAi {
     try { if (File.Exists(SettingsFile)) settings = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(SettingsFile, Encoding.UTF8)) ?? new Dictionary<string, object>(); }
     catch { settings = new Dictionary<string, object>(); }
     Default("mode", "official"); Default("hotkey", "Ctrl+Alt+P"); Default("subtitles", true); Default("maskTitles", false);
-    Default("greetCooldown", 15); Default("greetPerHour", 2); Default("cloudConsent", false); Default("voice", ""); Default("cloudStt", false); Default("city", "");
+    Default("greetCooldown", 15); Default("greetPerHour", 2); Default("cloudConsent", false); Default("voice", ""); Default("cloudStt", false); Default("city", ""); Default("memEnabled", true); Default("memAuto", false); Default("quietHours", true);
     if (!settings.ContainsKey("install")) settings["install"] = NewToken().Substring(0, 24);
     EnforcePolicy(); SaveSettings();
     Hotkey.Desired = Str("hotkey");
@@ -212,7 +214,8 @@ public static class PlanetAi {
   static readonly Dictionary<string, Proposal> proposals = new Dictionary<string, Proposal>();
   static readonly Dictionary<string, DateTime> committed = new Dictionary<string, DateTime>();
   static readonly string[] Emotions = { "idle", "blink", "happy", "talk", "shy", "star", "sad", "wow" };
-  static readonly string[] PostRoutes = { "/ai/calendar/propose", "/ai/calendar/commit", "/ai/speech", "/ai/open-chat", "/ai/groq-key", "/ai/voice", "/ai/mode", "/ai/settings", "/ai/log/clear", "/ai/cloud", "/ai/transcribe" };
+  static readonly string[] PostRoutes = { "/ai/calendar/propose", "/ai/calendar/commit", "/ai/speech", "/ai/open-chat", "/ai/groq-key", "/ai/voice", "/ai/mode", "/ai/settings", "/ai/log/clear", "/ai/cloud", "/ai/transcribe",
+    "/ai/memory/list", "/ai/memory/add", "/ai/memory/update", "/ai/memory/delete", "/ai/memory/recall", "/ai/memory/compact", "/ai/memory/export", "/ai/memory/touch" };
   static readonly string[] Gestures ={ "", "wave", "pet", "reach", "water", "stars", "thumb", "cheer", "sit" };
 
   static Dictionary<string, object> Calendar(out int rev) {
@@ -314,6 +317,7 @@ public static class PlanetAi {
           ",\"deviceAllowed\":" + (AllowDevice && !LockOfficial ? "true" : "false") +
           ",\"cloudAllowed\":" + (AllowCloud && !LockOfficial ? "true" : "false") +
           ",\"cloudConfigured\":" + (HasKey ? "true" : "false") +
+          ",\"cloudModels\":" + json.Serialize(liveModels == null ? new List<string>() : new List<string>(Array.FindAll(AllowChat, m => liveModels.Contains(m)))) +
           ",\"cloudSttActive\":" + (Str("mode") == "personal" && Bool("cloudStt") && AllowCloud && !LockOfficial && HasKey ? "true" : "false") +
           ",\"hotkeyActive\":" + (Hotkey.Active ? "true" : "false") +
           ",\"settings\":" + json.Serialize(PublicSettings()) + "}");
@@ -323,6 +327,10 @@ public static class PlanetAi {
       int rev; var cal = Calendar(out rev);
       var outCal = new Dictionary<string, object>(); outCal["events"] = cal["events"]; outCal["rev"] = rev; outCal["alive"] = LPW.WallpaperAlive();
       return AiResponse.Json(200, json.Serialize(outCal));
+    }
+    if (path == "/ai/memory/stats" && method == "GET") {
+      var st = PlanetMemory.Stats(); lock (sync) { st["enabled"] = Bool("memEnabled"); st["auto"] = Bool("memAuto"); }
+      return AiResponse.Json(200, json.Serialize(st));
     }
     if (path == "/ai/state" && method == "GET") {
       var counts = new Dictionary<string, int>(); int total = 0;
@@ -354,6 +362,11 @@ public static class PlanetAi {
       if (text.Length > 240) text = text.Substring(0, 240);
       object sp; bool speaking = body.TryGetValue("speaking", out sp) && sp is bool && (bool)sp;
       var d = new Dictionary<string, object>(); d["seq"] = seq; d["speaking"] = speaking; d["text"] = text; d["emotion"] = emotion; d["gesture"] = gesture;
+      string state = S(body, "state"); d["state"] = Array.IndexOf(new[] { "idle", "listening", "thinking", "speaking" }, state) >= 0 ? state : (speaking ? "speaking" : "idle");
+      object envRaw; if (body.TryGetValue("env", out envRaw) && envRaw is ArrayList && ((ArrayList)envRaw).Count <= 800) {
+        var env = new List<int>(); foreach (var v in (ArrayList)envRaw) env.Add(v is int ? Math.Max(0, Math.Min(100, (int)v)) : 0);
+        d["env"] = env; d["envAt"] = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds;
+      }
       d["at"] = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds;
       lock (sync) speech = json.Serialize(d);
       return AiResponse.Json(200, "{\"ok\":true}");
@@ -387,7 +400,7 @@ public static class PlanetAi {
       lock (sync) {
         string hk = S(body, "hotkey");
         if (hk != null) { if (!Hotkey.Valid(hk)) return AiResponse.Json(400, Err(400, "bad_hotkey")); settings["hotkey"] = hk; Hotkey.Desired = hk; }
-        foreach (var k in new[] { "subtitles", "maskTitles" }) { object v; if (body.TryGetValue(k, out v) && v is bool) settings[k] = v; }
+        foreach (var k in new[] { "subtitles", "maskTitles", "memEnabled", "memAuto", "quietHours" }) { object v; if (body.TryGetValue(k, out v) && v is bool) settings[k] = v; }
         object stt; if (body.TryGetValue("cloudStt", out stt) && stt is bool) {
           // sending recordings to the cloud needs its own explicit consent
           object agree; if ((bool)stt && !(body.TryGetValue("consent", out agree) && agree is bool && (bool)agree)) return AiResponse.Json(400, Err(400, "consent_required"));
@@ -402,21 +415,110 @@ public static class PlanetAi {
       }
     }
     if (path == "/ai/log/clear") { ClearLogs(wallpaperLog); return AiResponse.Json(200, "{\"ok\":true}"); }
+    if (path.StartsWith("/ai/memory/", StringComparison.Ordinal)) return MemoryRoute(path, body);
     if (path == "/ai/cloud") return Cloud(body);
     if (path == "/ai/transcribe") return Transcribe(body);
     return AiResponse.Json(404, Err(404, "not_found"));
   }
   static Dictionary<string, object> PublicSettings() {
     var d = new Dictionary<string, object>();
-    foreach (var k in new[] { "mode", "hotkey", "subtitles", "maskTitles", "greetCooldown", "greetPerHour", "voice", "cloudStt", "city" }) { object v; if (settings.TryGetValue(k, out v)) d[k] = v; }
+    foreach (var k in new[] { "mode", "hotkey", "subtitles", "maskTitles", "greetCooldown", "greetPerHour", "voice", "cloudStt", "city", "memEnabled", "memAuto", "quietHours" }) { object v; if (settings.TryGetValue(k, out v)) d[k] = v; }
     return d;
+  }
+
+  // ---------- private memory routes (local only; never sent to Groq) ----------
+  static AiResponse MemoryRoute(string path, Dictionary<string, object> body) {
+    bool enabled; lock (sync) enabled = Bool("memEnabled");
+    var r = new Dictionary<string, object>();
+    if (path == "/ai/memory/touch") return AiResponse.Json(200, json.Serialize(PlanetMemory.Touch()));
+    if (path == "/ai/memory/list") {
+      object off; int o = body.TryGetValue("offset", out off) && off is int ? (int)off : 0;
+      return AiResponse.Json(200, json.Serialize(PlanetMemory.List(S(body, "q"), S(body, "cat"), Math.Max(0, o), 50)));
+    }
+    if (path == "/ai/memory/delete") {
+      object all; bool everything = body.TryGetValue("all", out all) && all is bool && (bool)all;
+      int n = PlanetMemory.Delete(S(body, "id"), everything);
+      return AiResponse.Json(n > 0 || everything ? 200 : 404, n > 0 || everything ? "{\"ok\":true,\"deleted\":" + n + "}" : Err(404, "not_found"));
+    }
+    if (path == "/ai/memory/compact") return AiResponse.Json(200, json.Serialize(PlanetMemory.Maintain(true)));
+    if (path == "/ai/memory/export") {
+      string pass = S(body, "pass") ?? "";
+      if (pass.Length < 8 || pass.Length > 128) return AiResponse.Json(400, Err(400, "weak_pass"));
+      return AiResponse.Json(200, PlanetMemory.Export(pass));
+    }
+    if (!enabled) return AiResponse.Json(403, Err(403, "memory_disabled"));
+    if (path == "/ai/memory/add") {
+      object conf; bool confirmed = !body.TryGetValue("confirmed", out conf) || !(conf is bool) || (bool)conf;
+      string source = S(body, "source") == "auto" ? "auto" : "user";
+      if (source == "auto") { bool auto; lock (sync) auto = Bool("memAuto"); if (!auto) return AiResponse.Json(403, Err(403, "auto_disabled")); confirmed = false; }
+      var res = PlanetMemory.Add(S(body, "text"), S(body, "cat"), source, confirmed);
+      return AiResponse.Json(res.ContainsKey("error") ? (S(res, "error") == "memory_full" ? 507 : 400) : 200, json.Serialize(res));
+    }
+    if (path == "/ai/memory/update") {
+      object conf; bool? c = body.TryGetValue("confirmed", out conf) && conf is bool ? (bool?)(bool)conf : null;
+      return PlanetMemory.Update(S(body, "id"), S(body, "text"), S(body, "cat"), c) ? AiResponse.Json(200, "{\"ok\":true}") : AiResponse.Json(400, Err(400, "bad_update"));
+    }
+    if (path == "/ai/memory/recall") {
+      object kk; int k = body.TryGetValue("k", out kk) && kk is int ? Math.Min(10, Math.Max(1, (int)kk)) : 3;
+      r["items"] = PlanetMemory.Recall(S(body, "q") ?? "", k); return AiResponse.Json(200, json.Serialize(r));
+    }
+    return AiResponse.Json(404, Err(404, "not_found"));
   }
 
   // ---------- Groq (optional personal mode): chat with built-in web search, and speech-to-text ----------
   // Only used when: personal mode chosen with consent, policy allows cloud, and the user saved their own key.
   // Chat sends the current question plus the recent *chat* turns the page keeps (never calendar data).
-  static readonly string[] ChatModels = { "openai/gpt-oss-120b", "openai/gpt-oss-20b" };   // second one has its own rate limit
-  const string SttModel = "whisper-large-v3";
+  // Approved models (MODEL-ALLOWLIST.json). Groq's live model list is intersected with these; nothing else is ever called.
+  static readonly string[] AllowChat = { "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b" };
+  static readonly string[] AllowSearch = { "openai/gpt-oss-120b", "openai/gpt-oss-20b" };          // browser_search capable
+  static readonly string[] AllowStt = { "whisper-large-v3", "whisper-large-v3-turbo" };
+  static HashSet<string> liveModels; static DateTime liveAt = DateTime.MinValue;
+  static List<string> Models(string key, string[] allow) {
+    bool refresh; lock (sync) refresh = DateTime.UtcNow - liveAt > TimeSpan.FromHours(6);   // network call stays outside the lock
+    {
+      if (refresh) {
+        try {
+          System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+          var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create("https://api.groq.com/openai/v1/models");
+          req.Headers["Authorization"] = "Bearer " + key; req.Timeout = 8000; req.AllowAutoRedirect = false;
+          using (var res = (System.Net.HttpWebResponse)req.GetResponse()) using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) {
+            var d = Parse(r.ReadToEnd()); var set = new HashSet<string>(); object data;
+            if (d != null && d.TryGetValue("data", out data) && data is ArrayList) foreach (var m in (ArrayList)data) { var md = m as Dictionary<string, object>; object act; if (md != null && !(md.TryGetValue("active", out act) && act is bool && !(bool)act)) set.Add(S(md, "id")); }
+            lock (sync) { liveModels = set; liveAt = DateTime.UtcNow; } Log("cloud.models " + set.Count);
+          }
+        } catch { lock (sync) liveAt = DateTime.UtcNow.AddHours(-5.9); Log("cloud.models unavailable"); }   // retry in about 6 minutes
+      }
+      var list = new List<string>();
+      lock (sync) foreach (var m in allow) if (liveModels == null || liveModels.Contains(m)) list.Add(m);
+      return list;
+    }
+  }
+  // local request limits (free plan friendly); a 429 from Groq pauses cloud calls for a minute
+  static readonly Dictionary<string, List<DateTime>> quota = new Dictionary<string, List<DateTime>>();
+  static DateTime pausedUntil = DateTime.MinValue;
+  static bool Allow(string kind, int perMinute, int perDay) {
+    lock (sync) {
+      if (DateTime.UtcNow < pausedUntil) return false;
+      List<DateTime> l; if (!quota.TryGetValue(kind, out l)) quota[kind] = l = new List<DateTime>();
+      l.RemoveAll(t => DateTime.UtcNow - t > TimeSpan.FromDays(1));
+      int minute = l.FindAll(t => DateTime.UtcNow - t < TimeSpan.FromMinutes(1)).Count;
+      if (minute >= perMinute || l.Count >= perDay) return false;
+      l.Add(DateTime.UtcNow); return true;
+    }
+  }
+  // Outgoing text is scanned before it leaves the computer (idea from OpenJarvis' secret scanner; Taiwan formats).
+  static readonly Regex[] Sensitive = {
+    new Regex(@"gsk_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|(?:ghp|gho|github_pat)_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    new Regex(@"(?<![A-Za-z0-9])[A-Z][12489]\d{8}(?![0-9])"),                    // 身分證／居留證號（.NET 把中文也當字母，不能用 \b）
+    new Regex(@"(?<!\d)09\d{2}[-\s]?\d{3}[-\s]?\d{3}(?!\d)|(?<!\d)0[2-8]-?\d{7,8}(?!\d)"),   // 手機／市話
+    new Regex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
+    new Regex(@"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"),                                  // 卡號、帳號等長數字
+  };
+  public static string Redact(string s, ref int hits) {
+    if (string.IsNullOrEmpty(s)) return s;
+    foreach (var r in Sensitive) { int n = r.Matches(s).Count; if (n > 0) { hits += n; s = r.Replace(s, "［已隱藏］"); } }
+    return s;
+  }
 
   static bool CloudReady(out string key) {
     key = null;
@@ -480,16 +582,21 @@ public static class PlanetAi {
     string text = S(body, "text") ?? "";
     if (text.Length < 1 || text.Length > 500) return AiResponse.Json(400, Err(400, "bad_text"));
     object sv; bool search = body.TryGetValue("search", out sv) && sv is bool && (bool)sv;
+    if (!Allow("chat", 10, 300)) { Log("cloud.local_limit"); return AiResponse.Json(429, Err(429, "rate_limited")); }
 
+    int hidden = 0;
     var messages = new List<object>();
     var sys = new Dictionary<string, object>(); sys["role"] = "system"; sys["content"] = SystemPrompt(search); messages.Add(sys);
-    messages.AddRange(History(body));
-    var user = new Dictionary<string, object>(); user["role"] = "user"; user["content"] = text; messages.Add(user);
+    foreach (Dictionary<string, object> h in History(body)) { h["content"] = Redact((string)h["content"], ref hidden); messages.Add(h); }
+    var user = new Dictionary<string, object>(); user["role"] = "user"; user["content"] = Redact(text, ref hidden); messages.Add(user);
+    if (hidden > 0) Log("cloud.redacted " + hidden);
 
+    var models = Models(key, search ? AllowSearch : AllowChat);
+    if (models.Count == 0) { Log("cloud.no_model"); return AiResponse.Json(503, Err(503, "model_unavailable")); }
     int status = 0;
-    for (int attempt = 0; attempt < ChatModels.Length; attempt++) {
+    for (int attempt = 0; attempt < models.Count && attempt < 2; attempt++) {
       var p = new Dictionary<string, object>();
-      p["model"] = ChatModels[attempt]; p["messages"] = messages; p["reasoning_effort"] = "low";
+      p["model"] = models[attempt]; p["messages"] = messages; if (models[attempt].StartsWith("openai/", StringComparison.Ordinal)) p["reasoning_effort"] = "low";
       p["max_completion_tokens"] = search ? 2048 : 900;
       if (search) { var tool = new Dictionary<string, object>(); tool["type"] = "browser_search"; p["tools"] = new object[] { tool }; p["tool_choice"] = "required"; }
       try {
@@ -503,11 +610,12 @@ public static class PlanetAi {
         if (string.IsNullOrWhiteSpace(reply)) { Log("cloud.bad_reply"); status = 502; continue; }
         if (reply.Length > 1500) reply = reply.Substring(0, 1500);
         Log("cloud.ok" + (search ? " search" : "") + (attempt > 0 ? " fallback" : ""));
-        return AiResponse.Json(200, "{\"reply\":" + json.Serialize(reply) + ",\"searched\":" + (search ? "true" : "false") + "}");
+        return AiResponse.Json(200, "{\"reply\":" + json.Serialize(reply) + ",\"searched\":" + (search ? "true" : "false") + ",\"model\":" + json.Serialize(models[attempt]) + ",\"redacted\":" + hidden + "}");
       } catch (System.Net.WebException e) {
         var res = e.Response as System.Net.HttpWebResponse;
         status = res != null ? (int)res.StatusCode : 0;
         Log("cloud.fail " + (status == 0 ? "network" : status.ToString()));
+        if (status == 429) lock (sync) pausedUntil = DateTime.UtcNow.AddMinutes(1);
         if (status == 0 || status == 401 || status == 403) break;   // the other model would fail the same way
       } catch { Log("cloud.fail error"); status = 502; }
     }
@@ -527,7 +635,10 @@ public static class PlanetAi {
     var buffer = new MemoryStream();
     Action<string> add = s => { var b = Encoding.UTF8.GetBytes(s); buffer.Write(b, 0, b.Length); };
     Action<string, string> field = (name, value) => add("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + value + "\r\n");
-    field("model", SttModel); field("language", "zh"); field("temperature", "0"); field("response_format", "verbose_json");
+    if (!Allow("stt", 10, 200)) { Log("stt.local_limit"); return AiResponse.Json(429, Err(429, "rate_limited")); }
+    var sttModels = Models(key, AllowStt);
+    if (sttModels.Count == 0) { Log("stt.no_model"); return AiResponse.Json(503, Err(503, "model_unavailable")); }
+    field("model", sttModels[0]); field("language", "zh"); field("temperature", "0"); field("response_format", "verbose_json");
     // a style hint only: Taiwanese Traditional Chinese and common command words; no calendar content
     field("prompt", "以下是臺灣繁體中文的日常對話。小公主，幫我新增行程，把會議改到下週三下午三點，取消聚餐，今天天氣如何？");
     add("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n");
@@ -554,6 +665,7 @@ public static class PlanetAi {
     } catch (System.Net.WebException e) {
       var res = e.Response as System.Net.HttpWebResponse; int status = res != null ? (int)res.StatusCode : 0;
       Log("stt.fail " + (status == 0 ? "network" : status.ToString()));
+      if (status == 429) lock (sync) pausedUntil = DateTime.UtcNow.AddMinutes(1);
       return AiResponse.Json(503, Err(503, FailCode(status)));
     } catch { Log("stt.fail error"); return AiResponse.Json(503, Err(503, "gateway_error")); }
   }

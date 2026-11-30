@@ -396,6 +396,8 @@ export function createPrincess(THREE, gltfScene) {
 
   const st = { expr: 'idle', exprT: 0, blinkT: 2, blinking: 0, randT: 5, poseW: {} };
   function express(name, sec = 1.8) { if (EXPRESSIONS.includes(name)) { st.expr = name; st.exprT = sec; } }
+  // env: loudness 0–100 every stepMs, starting at startMs (performance.now() time base of this page)
+  function setMouth(env, startMs, stepMs = 50) { st.mouth = env && env.length ? { env, startMs, stepMs } : null; }
   function showFace(name) { const i = EXPRESSIONS.indexOf(name); atlas.offset.set((i % 4) * .25, i < 4 ? .5 : 0); }
   const ease = (cur, tgt, k) => cur + (tgt - cur) * k;
 
@@ -414,7 +416,14 @@ export function createPrincess(THREE, gltfScene) {
     st.blinking -= dt;
     const canBlink = ['idle', 'talk', 'wow', 'sad', 'star'].includes(st.expr);
     let face = st.expr;
-    if (st.expr === 'talk' && Math.sin(t * 16) > .2) face = 'idle';               // 說話時嘴巴一開一合
+    // 說話時嘴巴一開一合：有音量資料就跟著聲音（平滑後超過門檻才張嘴），沒有就用固定節奏
+    let open = null;
+    if (st.mouth) {
+      const i = Math.floor((performance.now() - st.mouth.startMs) / st.mouth.stepMs);
+      if (i >= st.mouth.env.length + 4) st.mouth = null; else open = i < 0 ? 0 : (st.mouth.env[Math.min(i, st.mouth.env.length - 1)] || 0) / 100;
+    }
+    if (open !== null) { st.mouthV = (st.mouthV || 0) + (open - (st.mouthV || 0)) * Math.min(1, dt * 18); if (st.expr === 'talk' && st.mouthV < .18) face = 'idle'; }
+    else if (st.expr === 'talk' && Math.sin(t * 16) > .2) face = 'idle';
     showFace(st.blinking > 0 && canBlink ? 'blink' : face);
 
     // ---- 坐下：身體往下沉、蓬裙在地上攤開（裙子壓扁變寬），雙手放在膝上
@@ -489,5 +498,5 @@ export function createPrincess(THREE, gltfScene) {
       r.rotation.z = (i === 1 ? .3 : 0) * (side === 'L' ? 1 : -1) + Math.sin(t * 1.7 - i * .6) * .06 * (side === 'L' ? 1 : -1);
     }
   }
-  return { root, J, express, update, setOutfit, expressions: EXPRESSIONS };
+  return { root, J, express, update, setOutfit, setMouth, expressions: EXPRESSIONS };
 }

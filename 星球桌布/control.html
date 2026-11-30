@@ -167,6 +167,22 @@
       <button class="btn kraft" id="aiLog">清除對話紀錄檔</button>
     </div>
     <div class="note">紀錄檔只記狀態、時間與錯誤代碼，不含對話內容，保留 14 天。</div>
+    <div class="ttl" style="margin-top:16px">長期記憶 <small id="memState">本機加密保存</small></div>
+    <div class="ai-row"><label><input type="checkbox" id="memOn">記憶功能（只記你說「記住……」的內容）</label></div>
+    <div class="ai-row"><label><input type="checkbox" id="memAuto">聊天時自動記住你提到的喜好（會標示「待確認」）</label></div>
+    <div class="ai-row"><label><input type="checkbox" id="quietOn">睡眠時段（23:00–07:00）不主動問候</label></div>
+    <div class="note" id="memSize">容量計算中…</div>
+    <div class="row">
+      <button class="btn cream" id="memList">查看記憶</button>
+      <button class="btn cream" id="memCompact">立即整理</button>
+      <button class="btn cream" id="memExport">加密匯出</button>
+      <button class="btn kraft" id="memWipe">全部刪除</button>
+    </div>
+    <div id="memBox" hidden>
+      <div class="ai-row"><input type="text" id="memQ" maxlength="40" placeholder="搜尋記憶" style="flex:1;width:auto"><button class="btn cream" id="memSearch" style="flex:none">搜尋</button></div>
+      <div id="memItems" class="list"></div>
+    </div>
+    <div class="note">記憶只存在這台電腦（%LOCALAPPDATA%\PlanetWallpaper\memory，Windows DPAPI 加密），不會送到 Groq，也不留錄音。20 MB 為上限：超過 5 MB 自動去重、10 MB 摘要較舊的一般聊天、15 MB 全面整理；「固定記憶」（生日、紀念日、你特別交代的事）不會被自動刪除。</div>
   </section>
 
   <section class="card green" id="displayCard" hidden>
@@ -509,6 +525,7 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
       const set = st.settings || {};
       $('aiStt').checked = !!set.cloudStt; $('aiStt').disabled = !st.cloudAllowed || !st.cloudConfigured;
       $('aiCity').value = set.city || '';
+      $('quietOn').checked = set.quietHours !== false;
       $('aiMask').checked = !!set.maskTitles;
       $('aiHotkey').value = set.hotkey || 'Ctrl+Alt+P'; $('aiHotkeyShow').textContent = set.hotkey || 'Ctrl+Alt+P';
       $('aiCool').value = set.greetCooldown ?? 15;
@@ -530,6 +547,54 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
     toast(r.ok ? (on ? '已開啟 Groq 語音辨識' : '已改回本機語音辨識') : '無法變更');
     loadAi();
   };
+  /* ---------- 長期記憶 ---------- */
+  const CAT = { S: '固定', A: '重要', B: '一般', C: '閒聊', D: '暫存' };
+  const mb = n => (n / 1048576).toFixed(n < 1048576 ? 2 : 1) + ' MB';
+  async function memStats() {
+    try {
+      const s = await (await fetch('/ai/memory/stats', { headers: aiHeaders, cache: 'no-store' })).json();
+      $('memOn').checked = !!s.enabled; $('memAuto').checked = !!s.auto; $('memAuto').disabled = !s.enabled;
+      $('memSize').textContent = `共 ${s.items} 則（固定 ${s.byCategory.S}、重要 ${s.byCategory.A}、一般 ${s.byCategory.B}）・磁碟 ${mb(s.diskBytes)} / 20 MB（未壓縮 ${mb(s.uncompressedBytes)}）${s.conflicts ? `・${s.conflicts} 則需要確認` : ''}${s.full ? '・已滿，請整理' : ''}`;
+      $('memState').textContent = s.enabled ? '本機加密保存' : '已停用';
+    } catch { $('memSize').textContent = '記憶功能沒有回應'; }
+  }
+  function memRow(it) {
+    const row = document.createElement('div'); row.className = 'ev';
+    const when = document.createElement('div'); when.className = 'when'; when.textContent = CAT[it.cat] + (it.conflict ? '\n需確認' : it.confirmed === false ? '\n待確認' : '');
+    const what = document.createElement('div'); what.className = 'what'; what.textContent = it.text;
+    const edit = document.createElement('button'); edit.className = 'del'; edit.textContent = '✎'; edit.title = '修改'; edit.setAttribute('aria-label', '修改這則記憶');
+    edit.onclick = async () => {
+      const t = prompt('修改記憶內容（留空不改）', it.text); if (t === null) return;
+      const c = prompt('分類：S 固定、A 重要、B 一般、C 閒聊、D 暫存', it.cat); if (c === null) return;
+      const r = await aiPost('/ai/memory/update', { id: it.id, text: t.trim() || undefined, cat: c.trim().toUpperCase(), confirmed: true });
+      toast(r.ok ? '已更新' : '格式不正確'); showMem();
+    };
+    const del = document.createElement('button'); del.className = 'del'; del.textContent = '✕'; del.title = '刪除'; del.setAttribute('aria-label', '刪除這則記憶');
+    del.onclick = async () => { if (!confirm('刪除這則記憶？刪除後無法復原，也不會再被想起。')) return; const r = await aiPost('/ai/memory/delete', { id: it.id }); toast(r.ok ? '已刪除' : '刪除失敗'); showMem(); };
+    row.append(when, what, edit, del); return row;
+  }
+  async function showMem() {
+    $('memBox').hidden = false;
+    const r = await (await aiPost('/ai/memory/list', { q: $('memQ').value.trim() })).json();
+    const box = $('memItems'); box.replaceChildren();
+    if (!r.items?.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = '還沒有記憶'; box.append(e); }
+    else r.items.forEach(it => box.append(memRow(it)));
+    memStats();
+  }
+  $('memList').onclick = showMem; $('memSearch').onclick = showMem;
+  $('memCompact').onclick = async () => { const r = await (await aiPost('/ai/memory/compact')).json(); toast(`整理完成：${mb(r.before)} → ${mb(r.after)}`); memStats(); };
+  $('memExport').onclick = async () => {
+    const pass = prompt('設定匯出檔的密碼（至少 8 個字）。匯出檔已加密，忘記密碼就無法打開。'); if (!pass) return;
+    const r = await aiPost('/ai/memory/export', { pass });
+    if (!r.ok) return toast('密碼至少 8 個字');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([await r.text()], { type: 'application/json' }));
+    a.download = '小公主記憶-加密匯出.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+  $('memWipe').onclick = async () => { if (!confirm('刪除全部記憶？這個動作無法復原。')) return; const r = await aiPost('/ai/memory/delete', { all: true }); toast(r.ok ? '已全部刪除' : '刪除失敗'); showMem(); };
+  for (const [id, key] of [['memOn', 'memEnabled'], ['memAuto', 'memAuto'], ['quietOn', 'quietHours']]) $(id).onchange = async () => {
+    const r = await aiPost('/ai/settings', { [key]: $(id).checked }); toast(r.ok ? '已儲存' : '無法變更'); memStats();
+  };
+  memStats();
   $('aiLog').onclick = async () => { const r = await aiPost('/ai/log/clear'); toast(r.ok ? '紀錄檔已清除' : '無法清除'); };
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = async () => {
     const mode = b.dataset.mode;

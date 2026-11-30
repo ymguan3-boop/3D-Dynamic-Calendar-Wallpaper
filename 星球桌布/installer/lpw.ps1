@@ -523,7 +523,7 @@ public static class LPW {
 }
 '@
 # PlanetAi.cs (AI service + security gateway) is compiled together with the host; all using directives go first.
-$aiSource = Get-Content (Join-Path $App 'PlanetAi.cs') -Raw -Encoding UTF8
+$aiSource = (Get-Content (Join-Path $App 'PlanetAi.cs') -Raw -Encoding UTF8) + "`n" + (Get-Content (Join-Path $App 'PlanetMemory.cs') -Raw -Encoding UTF8)
 $lines = ($lpwSource + "`n" + $aiSource) -split "`r?`n"
 $usings = @($lines | Where-Object { $_ -match '^using [A-Za-z0-9_.]+;\s*$' } | ForEach-Object { $_.Trim() } | Sort-Object -Unique)
 $code = @($lines | Where-Object { $_ -notmatch '^using [A-Za-z0-9_.]+;\s*$' })

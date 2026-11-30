@@ -1,0 +1,855 @@
+{
+    "passed":  12,
+    "total":  15,
+    "checks":  {
+                   "classify_birthday_as_S":  {
+                                                  "pass":  true,
+                                                  "detail":  "m8df4e7aec118db80d4b6e"
+                                              },
+                   "dedupe_on_write":  {
+                                           "pass":  true,
+                                           "detail":  "ok,id,merged"
+                                       },
+                   "conflict_needs_user":  {
+                                               "pass":  false,
+                                               "detail":  "ok,id"
+                                           },
+                   "recall_relevant":  {
+                                           "pass":  true,
+                                           "detail":  2
+                                       },
+                   "encrypted_on_disk":  {
+                                             "pass":  true,
+                                             "detail":  "header PWMEM1, no plaintext, no visible gzip header"
+                                         },
+                   "delete_not_recalled_even_from_backup":  {
+                                                                "pass":  true,
+                                                                "detail":  "deleted=1 afterRestart=0 backupOnly=0"
+                                                            },
+                   "recover_from_backup_after_corruption":  {
+                                                                "pass":  true,
+                                                                "detail":  2
+                                                            },
+                   "expired_D_removed":  {
+                                             "pass":  true,
+                                             "detail":  0
+                                         },
+                   "old_chat_summarised_at_10MB":  {
+                                                       "pass":  false,
+                                                       "detail":  "12.7 MB"
+                                                   },
+                   "cap_refuses_writes":  {
+                                              "pass":  false,
+                                              "detail":  "error=memory_full disk 21.4 MB"
+                                          },
+                   "S_memories_kept":  {
+                                           "pass":  true,
+                                           "detail":  3
+                                       },
+                   "B_and_C_evicted_first":  {
+                                                 "pass":  true,
+                                                 "detail":  "B=0 C=0"
+                                             },
+                   "restart_keeps_state":  {
+                                               "pass":  true,
+                                               "detail":  "16503 vs 16503"
+                                           },
+                   "logs_have_no_content":  {
+                                                "pass":  true,
+                                                "detail":  [
+                                                               "memory.add S",
+                                                               "memory.add A",
+                                                               "memory.add merged",
+                                                               "memory.delete 1",
+                                                               "memory.recovered_from_backup",
+                                                               "memory.delete 2",
+                                                               "memory.maintain e300 d0 s0 m0 x0",
+                                                               "memory.maintain e0 d0 s8994 m0 x0",
+                                                               "memory.maintain e0 d0 s7495 m0 x0",
+                                                               "memory.maintain e0 d0 s10493 m199 x0",
+                                                               "memory.maintain e0 d0 s0 m0 x55",
+                                                               "memory.full"
+                                                           ]
+                                            },
+                   "export_is_encrypted":  {
+                                               "pass":  true,
+                                               "detail":  "22.6 MB"
+                                           }
+               },
+    "steps":  [
+                  {
+                      "step":  "start",
+                      "diskMB":  0.08,
+                      "rawMB":  0.15,
+                      "items":  503,
+                      "S":  3,
+                      "A":  0,
+                      "B":  0,
+                      "C":  200,
+                      "D":  300
+                  },
+                  {
+                      "step":  "B batch, age 60 days",
+                      "diskMB":  1.07,
+                      "rawMB":  1.69,
+                      "items":  2003,
+                      "S":  3,
+                      "A":  0,
+                      "B":  1500,
+                      "C":  200,
+                      "D":  300
+                  },
+                  {
+                      "step":  "B batch, age 59 days",
+                      "diskMB":  3.01,
+                      "rawMB":  3.23,
+                      "items":  3503,
+                      "S":  3,
+                      "A":  0,
+                      "B":  3000,
+                      "C":  200,
+                      "D":  300
+                  },
+                  {
+                      "step":  "B batch, age 58 days",
+                      "diskMB":  4.95,
+                      "rawMB":  4.77,
+                      "items":  5003,
+                      "S":  3,
+                      "A":  0,
+                      "B":  4500,
+                      "C":  200,
+                      "D":  300
+                  },
+                  {
+                      "step":  "B batch, age 57 days",
+                      "diskMB":  7.81,
+                      "rawMB":  6.21,
+                      "items":  6203,
+                      "S":  3,
+                      "A":  0,
+                      "B":  6000,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 56 days",
+                      "diskMB":  8.78,
+                      "rawMB":  7.75,
+                      "items":  7703,
+                      "S":  3,
+                      "A":  0,
+                      "B":  7500,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 55 days",
+                      "diskMB":  0.04,
+                      "rawMB":  0.06,
+                      "items":  209,
+                      "S":  3,
+                      "A":  0,
+                      "B":  6,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 54 days",
+                      "diskMB":  1.01,
+                      "rawMB":  1.6,
+                      "items":  1709,
+                      "S":  3,
+                      "A":  0,
+                      "B":  1506,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 53 days",
+                      "diskMB":  2.96,
+                      "rawMB":  3.14,
+                      "items":  3209,
+                      "S":  3,
+                      "A":  0,
+                      "B":  3006,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 52 days",
+                      "diskMB":  4.9,
+                      "rawMB":  4.68,
+                      "items":  4709,
+                      "S":  3,
+                      "A":  0,
+                      "B":  4506,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 51 days",
+                      "diskMB":  6.84,
+                      "rawMB":  6.22,
+                      "items":  6209,
+                      "S":  3,
+                      "A":  0,
+                      "B":  6006,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 50 days",
+                      "diskMB":  8.78,
+                      "rawMB":  7.76,
+                      "items":  7709,
+                      "S":  3,
+                      "A":  0,
+                      "B":  7506,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 49 days",
+                      "diskMB":  0.05,
+                      "rawMB":  0.07,
+                      "items":  215,
+                      "S":  3,
+                      "A":  0,
+                      "B":  12,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 48 days",
+                      "diskMB":  1.02,
+                      "rawMB":  1.61,
+                      "items":  1715,
+                      "S":  3,
+                      "A":  0,
+                      "B":  1512,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 47 days",
+                      "diskMB":  2.97,
+                      "rawMB":  3.15,
+                      "items":  3215,
+                      "S":  3,
+                      "A":  0,
+                      "B":  3012,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 46 days",
+                      "diskMB":  4.91,
+                      "rawMB":  4.69,
+                      "items":  4715,
+                      "S":  3,
+                      "A":  0,
+                      "B":  4512,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 45 days",
+                      "diskMB":  6.85,
+                      "rawMB":  6.23,
+                      "items":  6215,
+                      "S":  3,
+                      "A":  0,
+                      "B":  6012,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 44 days",
+                      "diskMB":  8.8,
+                      "rawMB":  7.77,
+                      "items":  7715,
+                      "S":  3,
+                      "A":  0,
+                      "B":  7512,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 43 days",
+                      "diskMB":  0.06,
+                      "rawMB":  0.07,
+                      "items":  221,
+                      "S":  3,
+                      "A":  0,
+                      "B":  18,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 42 days",
+                      "diskMB":  1.03,
+                      "rawMB":  1.61,
+                      "items":  1721,
+                      "S":  3,
+                      "A":  0,
+                      "B":  1518,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 41 days",
+                      "diskMB":  2.98,
+                      "rawMB":  3.16,
+                      "items":  3221,
+                      "S":  3,
+                      "A":  0,
+                      "B":  3018,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 40 days",
+                      "diskMB":  4.92,
+                      "rawMB":  4.7,
+                      "items":  4721,
+                      "S":  3,
+                      "A":  0,
+                      "B":  4518,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 39 days",
+                      "diskMB":  6.86,
+                      "rawMB":  6.24,
+                      "items":  6221,
+                      "S":  3,
+                      "A":  0,
+                      "B":  6018,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 38 days",
+                      "diskMB":  8.81,
+                      "rawMB":  7.78,
+                      "items":  7721,
+                      "S":  3,
+                      "A":  0,
+                      "B":  7518,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 37 days",
+                      "diskMB":  0.07,
+                      "rawMB":  0.08,
+                      "items":  227,
+                      "S":  3,
+                      "A":  0,
+                      "B":  24,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 36 days",
+                      "diskMB":  1.04,
+                      "rawMB":  1.62,
+                      "items":  1727,
+                      "S":  3,
+                      "A":  0,
+                      "B":  1524,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 35 days",
+                      "diskMB":  2.99,
+                      "rawMB":  3.16,
+                      "items":  3227,
+                      "S":  3,
+                      "A":  0,
+                      "B":  3024,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 34 days",
+                      "diskMB":  4.93,
+                      "rawMB":  4.7,
+                      "items":  4727,
+                      "S":  3,
+                      "A":  0,
+                      "B":  4524,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 33 days",
+                      "diskMB":  6.87,
+                      "rawMB":  6.24,
+                      "items":  6227,
+                      "S":  3,
+                      "A":  0,
+                      "B":  6024,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 32 days",
+                      "diskMB":  8.81,
+                      "rawMB":  7.79,
+                      "items":  7727,
+                      "S":  3,
+                      "A":  0,
+                      "B":  7524,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 31 days",
+                      "diskMB":  0.08,
+                      "rawMB":  0.09,
+                      "items":  233,
+                      "S":  3,
+                      "A":  0,
+                      "B":  30,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 30 days",
+                      "diskMB":  1.05,
+                      "rawMB":  1.63,
+                      "items":  1733,
+                      "S":  3,
+                      "A":  0,
+                      "B":  1530,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 29 days",
+                      "diskMB":  3,
+                      "rawMB":  3.17,
+                      "items":  3233,
+                      "S":  3,
+                      "A":  0,
+                      "B":  3030,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 28 days",
+                      "diskMB":  4.94,
+                      "rawMB":  4.71,
+                      "items":  4733,
+                      "S":  3,
+                      "A":  0,
+                      "B":  4530,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 27 days",
+                      "diskMB":  6.88,
+                      "rawMB":  6.25,
+                      "items":  6233,
+                      "S":  3,
+                      "A":  0,
+                      "B":  6030,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 26 days",
+                      "diskMB":  8.83,
+                      "rawMB":  7.79,
+                      "items":  7733,
+                      "S":  3,
+                      "A":  0,
+                      "B":  7530,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 25 days",
+                      "diskMB":  0.09,
+                      "rawMB":  0.1,
+                      "items":  239,
+                      "S":  3,
+                      "A":  0,
+                      "B":  36,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 24 days",
+                      "diskMB":  1.06,
+                      "rawMB":  1.64,
+                      "items":  1739,
+                      "S":  3,
+                      "A":  0,
+                      "B":  1536,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 23 days",
+                      "diskMB":  3.01,
+                      "rawMB":  3.18,
+                      "items":  3239,
+                      "S":  3,
+                      "A":  0,
+                      "B":  3036,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 22 days",
+                      "diskMB":  4.95,
+                      "rawMB":  4.72,
+                      "items":  4739,
+                      "S":  3,
+                      "A":  0,
+                      "B":  4536,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 21 days",
+                      "diskMB":  6.89,
+                      "rawMB":  6.26,
+                      "items":  6239,
+                      "S":  3,
+                      "A":  0,
+                      "B":  6036,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 20 days",
+                      "diskMB":  8.84,
+                      "rawMB":  7.8,
+                      "items":  7739,
+                      "S":  3,
+                      "A":  0,
+                      "B":  7536,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 19 days",
+                      "diskMB":  0.1,
+                      "rawMB":  0.1,
+                      "items":  245,
+                      "S":  3,
+                      "A":  0,
+                      "B":  42,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 18 days",
+                      "diskMB":  1.07,
+                      "rawMB":  1.65,
+                      "items":  1745,
+                      "S":  3,
+                      "A":  0,
+                      "B":  1542,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 17 days",
+                      "diskMB":  3.02,
+                      "rawMB":  3.19,
+                      "items":  3245,
+                      "S":  3,
+                      "A":  0,
+                      "B":  3042,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 16 days",
+                      "diskMB":  4.96,
+                      "rawMB":  4.73,
+                      "items":  4745,
+                      "S":  3,
+                      "A":  0,
+                      "B":  4542,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 15 days",
+                      "diskMB":  6.9,
+                      "rawMB":  6.27,
+                      "items":  6245,
+                      "S":  3,
+                      "A":  0,
+                      "B":  6042,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 14 days",
+                      "diskMB":  8.84,
+                      "rawMB":  7.81,
+                      "items":  7745,
+                      "S":  3,
+                      "A":  0,
+                      "B":  7542,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 13 days",
+                      "diskMB":  2.05,
+                      "rawMB":  1.65,
+                      "items":  1750,
+                      "S":  3,
+                      "A":  0,
+                      "B":  1547,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 12 days",
+                      "diskMB":  3.02,
+                      "rawMB":  3.19,
+                      "items":  3250,
+                      "S":  3,
+                      "A":  0,
+                      "B":  3047,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 11 days",
+                      "diskMB":  4.97,
+                      "rawMB":  4.73,
+                      "items":  4750,
+                      "S":  3,
+                      "A":  0,
+                      "B":  4547,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 10 days",
+                      "diskMB":  6.91,
+                      "rawMB":  6.27,
+                      "items":  6250,
+                      "S":  3,
+                      "A":  0,
+                      "B":  6047,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 9 days",
+                      "diskMB":  8.85,
+                      "rawMB":  7.81,
+                      "items":  7750,
+                      "S":  3,
+                      "A":  0,
+                      "B":  7547,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 8 days",
+                      "diskMB":  10.8,
+                      "rawMB":  9.35,
+                      "items":  9250,
+                      "S":  3,
+                      "A":  0,
+                      "B":  9047,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "B batch, age 7 days",
+                      "diskMB":  12.74,
+                      "rawMB":  10.9,
+                      "items":  10750,
+                      "S":  3,
+                      "A":  0,
+                      "B":  10547,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "after crossing 10 MB",
+                      "diskMB":  12.74,
+                      "rawMB":  10.9,
+                      "items":  10750,
+                      "S":  3,
+                      "A":  0,
+                      "B":  10547,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  14.68,
+                      "rawMB":  12.44,
+                      "items":  12250,
+                      "S":  3,
+                      "A":  1500,
+                      "B":  10547,
+                      "C":  200,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  3.98,
+                      "rawMB":  3.15,
+                      "items":  3058,
+                      "S":  3,
+                      "A":  3000,
+                      "B":  54,
+                      "C":  1,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  4.95,
+                      "rawMB":  4.69,
+                      "items":  4558,
+                      "S":  3,
+                      "A":  4500,
+                      "B":  54,
+                      "C":  1,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  6.89,
+                      "rawMB":  6.23,
+                      "items":  6058,
+                      "S":  3,
+                      "A":  6000,
+                      "B":  54,
+                      "C":  1,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  8.83,
+                      "rawMB":  7.77,
+                      "items":  7558,
+                      "S":  3,
+                      "A":  7500,
+                      "B":  54,
+                      "C":  1,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  10.78,
+                      "rawMB":  9.31,
+                      "items":  9058,
+                      "S":  3,
+                      "A":  9000,
+                      "B":  54,
+                      "C":  1,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  12.72,
+                      "rawMB":  10.85,
+                      "items":  10558,
+                      "S":  3,
+                      "A":  10500,
+                      "B":  54,
+                      "C":  1,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  14.66,
+                      "rawMB":  12.39,
+                      "items":  12058,
+                      "S":  3,
+                      "A":  12000,
+                      "B":  54,
+                      "C":  1,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  16.6,
+                      "rawMB":  13.94,
+                      "items":  13558,
+                      "S":  3,
+                      "A":  13500,
+                      "B":  54,
+                      "C":  1,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  18.55,
+                      "rawMB":  15.48,
+                      "items":  15058,
+                      "S":  3,
+                      "A":  15000,
+                      "B":  54,
+                      "C":  1,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  21.38,
+                      "rawMB":  16.95,
+                      "items":  16503,
+                      "S":  3,
+                      "A":  16500,
+                      "B":  0,
+                      "C":  0,
+                      "D":  0
+                  },
+                  {
+                      "step":  "cap reached",
+                      "diskMB":  21.38,
+                      "rawMB":  16.95,
+                      "items":  16503,
+                      "S":  3,
+                      "A":  16500,
+                      "B":  0,
+                      "C":  0,
+                      "D":  0
+                  },
+                  {
+                      "step":  "restart",
+                      "diskMB":  21.38,
+                      "rawMB":  16.95,
+                      "items":  16503,
+                      "S":  3,
+                      "A":  16500,
+                      "B":  0,
+                      "C":  0,
+                      "D":  0
+                  }
+              ],
+    "log":  [
+                "memory.add S",
+                "memory.add A",
+                "memory.add merged",
+                "memory.delete 1",
+                "memory.recovered_from_backup",
+                "memory.delete 2",
+                "memory.maintain e300 d0 s0 m0 x0",
+                "memory.maintain e0 d0 s8994 m0 x0",
+                "memory.maintain e0 d0 s7495 m0 x0",
+                "memory.maintain e0 d0 s10493 m199 x0",
+                "memory.maintain e0 d0 s0 m0 x55",
+                "memory.full",
+                "memory.export 16503"
+            ]
+}

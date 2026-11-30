@@ -1,0 +1,3 @@
+{"date":"2026-11-30","set":"holdout4（20 句 × 3 聲線 × 乾淨／15 dB 噪音 = 120 段；題目在規則修正前提交，commit 181e07b）","engine":"Vosk vosk-model-small-cn-0.22（本機，WASM）+ 同音校正 + local-intent.js","audio":"Windows 本機聲線合成（Hanhan、Yating、Zhiwei），非真人錄音",
+"summary":{"clean":{"clips":60,"CER":4.71,"intentAccuracy":91.67},"noisy":{"clips":60,"CER":9.02,"intentAccuracy":90.0},"all":{"clips":120,"CER":6.86,"intentAccuracy":90.83},"withoutAsrCorrection":{"CER":9.51,"intentAccuracy":89.17},"modelLoadMs":1005,"realTimeFactor":0.872},
+"errors":["嗨小公主→還小公主（5 段，greet→unknown）","晚安掰掰→晚安白白／百般（5 段，bye→greet）","跟我說個故事→跟我說給故事（1 段）"]}
