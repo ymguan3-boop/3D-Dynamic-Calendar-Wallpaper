@@ -215,7 +215,7 @@
         <button type="button" data-planet="xmas" aria-pressed="false"><span>聖誕群島</span></button>
       </div>
     </fieldset>
-    <div class="note" id="planetNote">每個星球有自己的居民；換星球時，原本的居民會留在原本的星球上。</div>
+    <div class="note" id="planetNote">換星球時居民會歸 0，請在新的星球上重新新增。每個星球最多 30 位居民。</div>
     <div class="grid">
       <button class="tile" data-add="fox"><span>狐狸</span></button>
       <button class="tile" data-add="sheep"><span>綿羊</span></button>
@@ -383,7 +383,14 @@
     showPlanet(b.dataset.planet);
     send({ a: 'theme', v: b.dataset.planet }, '小公主搬到了' + planetNames[b.dataset.planet]);
   });
-  document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => send({ a: 'add', t: b.dataset.add }, '新增了一隻' + names[b.dataset.add]));
+  const MAX_RESIDENTS = 30;   // 與桌布的上限相同
+  const residentCount = () => read(STATE_KEY, null)?.list?.length ?? read(BEAT_KEY, null)?.n ?? 0;
+  let capWarned = false;
+  document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
+    const n = residentCount();
+    if (n >= MAX_RESIDENTS) { toast(`星球上的居民已達上限 ${MAX_RESIDENTS} 位，請先移除一些再新增`); return; }
+    send({ a: 'add', t: b.dataset.add }, n + 1 >= MAX_RESIDENTS ? `新增了一隻${names[b.dataset.add]}，居民已達上限 ${MAX_RESIDENTS} 位` : '新增了一隻' + names[b.dataset.add]);
+  });
   document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => {
     if (b.dataset.cmd === 'clear' && !confirm('要移除星球上所有的居民嗎？')) return;
     send({ a: b.dataset.cmd }, { shower: '流星雨來了', undo: '移除了一隻居民', clear: '已清空居民' }[b.dataset.cmd]);
@@ -421,8 +428,10 @@
     const b = read(BEAT_KEY, null);
     const alive = HAS_SERVER ? managerAlive : b && Date.now() - b.t < 4000;
     const count = HAS_SERVER ? read(STATE_KEY, null)?.list?.length ?? 0 : b?.n;
+    if (alive && count >= MAX_RESIDENTS && !capWarned) { capWarned = true; toast(`居民已達上限 ${MAX_RESIDENTS} 位`); }
+    if (count < MAX_RESIDENTS) capWarned = false;
     $('dot').classList.toggle('on', !!alive);
-    $('st').innerHTML = alive ? `桌布運作中 · 星球上有 <span class="count">${count}</span> 位居民` : '桌布目前沒有執行（開始功能表 → 星球桌布 → 啟動）';
+    $('st').innerHTML = alive ? `桌布運作中 · 星球上有 <span class="count">${count}</span> / ${MAX_RESIDENTS} 位居民` : '桌布目前沒有執行（開始功能表 → 星球桌布 → 啟動）';
   }
   if (!HAS_SERVER) { refresh(); setInterval(refresh, 1000); }
 

@@ -138,6 +138,7 @@
 <script type="text/plain" id="gltf-src">/*GLTF_SRC*/</script>
 <script type="text/plain" id="rig-src">/*RIG_SRC*/</script>
 <script type="text/plain" id="glb-src">/*GLB_B64*/</script>
+<script type="text/plain" id="cart-src">/*CART_B64*/</script>
 <script type="text/plain" id="expression-src">/*EXPRESSION_B64*/</script>
 <!-- 開發版（未內嵌時）用的模組對應 -->
 <script type="importmap">
@@ -230,7 +231,7 @@ const srcOf = id => { const el = document.getElementById(id); return el ? el.tex
 const blobUrl = code => URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
 const _src = srcOf('three-src');
 const EMBED = _src.length > 10000;
-let THREE, GLTFLoader, createPrincess, princessGLB;
+let THREE, GLTFLoader, createPrincess, princessGLB, cartGLB;
 if (EMBED) {
   const threeUrl = blobUrl(_src);                       // 所有模組共用同一份 three.js
   THREE = await import(threeUrl);
@@ -239,11 +240,13 @@ if (EMBED) {
   ({ GLTFLoader } = await import(blobUrl(toThree(srcOf('gltf-src')).replace(/['"]\.\.\/utils\/BufferGeometryUtils\.js['"]/g, `'${bguUrl}'`))));
   ({ createPrincess } = await import(blobUrl(srcOf('rig-src'))));
   princessGLB = Uint8Array.from(atob(srcOf('glb-src').trim()), c => c.charCodeAt(0)).buffer;
+  cartGLB = Uint8Array.from(atob(srcOf('cart-src').trim()), c => c.charCodeAt(0)).buffer;
 } else {
   THREE = await import('three');
   ({ GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'));
   ({ createPrincess } = await import('./princess-rig.js'));
   princessGLB = await (await fetch('models/princess.glb')).arrayBuffer();
+  cartGLB = await (await fetch('models/icecream-cart.glb')).arrayBuffer();
 }
 const PARAMS = new URLSearchParams(location.search);
 const WALL = PARAMS.has('wallpaper');           // 由安裝程式設為桌布時的模式
@@ -570,7 +573,7 @@ function groundColor(v, h, tc) {
     const s = islandScore(v, ISLE[THEME]), xmas = THEME === 'xmas';
     if (h < WATER_R) tc.copy(xmas ? GC.iceShallow : GC.shallow).lerp(xmas ? GC.iceDeep : GC.abyss, smooth(WATER_R - .01, WATER_R - .1, h));
     else if (xmas) tc.copy(GC.snow).lerp(GC.snowShade, smooth(.45, .7, n2) * .7).lerp(GC.rock, smooth(.72, .82, n2) * .6).lerp(GC.ice, smooth(.06, .01, s));
-    else tc.copy(GC.palm).lerp(GC.jungle, smooth(.45, .65, n1)).lerp(GC.beach, smooth(.08, .03, s));
+    else tc.copy(GC.palm).lerp(GC.jungle, smooth(.45, .65, n1)).lerp(GC.beach, Math.max(smooth(.08, .03, s), smooth(.935, .955, v.y)));
   }
   tc.offsetHSL(0, 0, (hash3(v.x * 300, v.y * 300, v.z * 300) - .5) * .05);
 }
@@ -982,17 +985,19 @@ function buildFairy(T) {
   // 森林：針葉樹與圓頂樹（密集）
   const forestOk = d => d.y < .8 && !isWater(d) && heightAt(d) > WATER_R + .01 && angTo(d, CASTLE_DIR) > .42 && angTo(d, SWAMP_DIR) > .33 &&
     freeOf(obst, d, .12) && fbm(d.x * 2.2 + 3, d.y * 2.2 + 1, d.z * 2.2 + 8, 3) > .33;
-  const pines = basesAt(scatter(430, forestOk), .8, 1.4), oaks = basesAt(scatter(260, forestOk), .8, 1.35);
+  const pines = basesAt(scatter(215, forestOk), .8, 1.4), oaks = basesAt(scatter(130, forestOk), .8, 1.35);
+  // 樹色：綠色系為主，摻雜黃色系與褐色系（每棵樹三層用同一色系的深淺）
+  const TONES = [['#3f7a3a', '#4b8a3f', '#5b9446'], ['#c9a23a', '#d8b44a', '#e6c65e'], ['#356f3a', '#3f7a3a', '#4f8a40'], ['#5b9446', '#6aa84d', '#7fb257'], ['#9a6a3a', '#a8784a', '#b88a5a'], ['#2f6638', '#3a7440', '#478248'], ['#4b8a3f', '#5b9446', '#6aa84d'], ['#b0703a', '#c07f45', '#d0904f'], ['#3f7a3a', '#4f8a40', '#5f9a48'], ['#5c9a45', '#6aa84d', '#7fb257']];   // 7 綠 : 3 黃褐
   const W = M(0xffffff, { roughness: .9 });
   instParts(g, pines, [
     { geo: new THREE.CylinderGeometry(.018, .026, .12, 6), mat: M(0x7a5236), local: Lm(0, .06, 0) },
-    { geo: new THREE.ConeGeometry(.13, .24, 8), mat: W, local: Lm(0, .2, 0), color: b => greens[b % 5] },
-    { geo: new THREE.ConeGeometry(.1, .2, 8), mat: W, local: Lm(0, .31, 0), color: b => greens[(b + 1) % 5] },
-    { geo: new THREE.ConeGeometry(.068, .15, 8), mat: W, local: Lm(0, .41, 0), color: b => greens[(b + 2) % 5] }]);
+    { geo: new THREE.ConeGeometry(.13, .24, 8), mat: W, local: Lm(0, .2, 0), color: b => TONES[b % 10][0] },
+    { geo: new THREE.ConeGeometry(.1, .2, 8), mat: W, local: Lm(0, .31, 0), color: b => TONES[b % 10][1] },
+    { geo: new THREE.ConeGeometry(.068, .15, 8), mat: W, local: Lm(0, .41, 0), color: b => TONES[b % 10][2] }]);
   instParts(g, oaks, [
     { geo: new THREE.CylinderGeometry(.02, .03, .16, 6), mat: M(0x80583a), local: Lm(0, .08, 0) },
-    { geo: new THREE.SphereGeometry(.13, 10, 8), mat: W, local: Lm(0, .26, 0, 1, .85, 1), color: b => ['#5c9a45', '#6aa84d', '#4d8c40', '#7fb257'][b % 4] },
-    { geo: new THREE.SphereGeometry(.085, 9, 7), mat: W, local: Lm(.07, .33, .03), color: b => ['#6aa84d', '#7fb257', '#5c9a45'][b % 3] }]);
+    { geo: new THREE.SphereGeometry(.13, 10, 8), mat: W, local: Lm(0, .26, 0, 1, .85, 1), color: b => TONES[(b + 3) % 10][1] },
+    { geo: new THREE.SphereGeometry(.085, 9, 7), mat: W, local: Lm(.07, .33, .03), color: b => TONES[(b + 3) % 10][2] }]);
   // 蘑菇（紅帽白點）
   const shrooms = basesAt(scatter(40, d => d.y < .85 && !isWater(d) && freeOf(obst, d, .08) && angTo(d, CASTLE_DIR) > .4), .8, 1.4);
   instParts(g, shrooms, [
@@ -1040,7 +1045,7 @@ function buildHawaii(T) {
   shadowAll(hut); placeAlong(hut, HUT_DIR, tangentFrame(HUT_DIR)[1], -.02); g.add(hut);
   obst.push({ dir: HUT_DIR, r: .42 });
   // 椰子樹：彎彎的樹幹、七片葉子、椰子
-  const palms = basesAt(scatter(64, d => land(d) && islandScore(d, P) < .18 && freeOf(obst, d, .15) && d.y < .9), .85, 1.25);
+  const palms = scatter(32, d => land(d) && islandScore(d, P) < .18 && freeOf(obst, d, .15) && d.y < .9).map(d => { const o = new THREE.Object3D(); placeOn(o, d, rand(0, 6), -.01); const w = rand(.8, 1.15); o.scale.set(w, w * rand(.55, 1.75), w); o.updateMatrix(); return o.matrix.clone(); });   // 高矮差很多
   const trunk = [], fronds = [], nuts = [];
   for (let i = 0; i < 7; i++) trunk.push(Lm(i * i * .0035, .04 + i * .075, 0, 1, 1, 1, 0, 0, -i * .05));
   const top = new THREE.Vector3(.17, .55, 0);
@@ -1054,14 +1059,16 @@ function buildHawaii(T) {
     { geo: new THREE.SphereGeometry(1, 8, 5), mat: W, each: fronds, color: (b, i) => ['#3f8f3e', '#4fa046', '#2f7d3a'][i % 3] },
     { geo: new THREE.SphereGeometry(.024, 8, 6), mat: M(0x6b4a2c), each: nuts }]);
   // 沙灘：陽傘、躺椅、浴巾、衝浪板、海灘球
-  const spots = scatter(11, d => sand(d) && freeOf(obst, d, .2), 400);
+  // 陽傘與躺椅：擺在小公主身邊的沙灘上（避開玫瑰與冰淇淋車）
+  const spots = [20, 72, 178, 232, 286].map(lon => dirFrom(rand(76.5, 79), lon + rand(-8, 8)));
+  spots.forEach(d => obst.push({ dir: d, r: .09 }));
   const umbTex = stripeTex('#ffffff', '#9a9a9a', 6);
   const uCols = ['#e8505b', '#2f9bd6', '#f2b632', '#3fb58a', '#c76bd6', '#ff8a3a', '#ff6fa8'];
   const ub = basesAt(spots, .9, 1.1, -.005);
   instParts(g, ub, [
     { geo: new THREE.CylinderGeometry(.007, .007, .34, 5), mat: M(0xf4f1ea), local: Lm(0, .17, 0) },
     { geo: new THREE.ConeGeometry(.18, .08, 12, 1, true), mat: new THREE.MeshStandardMaterial({ map: umbTex, side: THREE.DoubleSide, roughness: .8 }), local: Lm(0, .37, 0), color: b => uCols[b % 7] }]);
-  const chairs = basesAt(spots.map(d => around(d, .07, rand(0, 6.3), tangentFrame(d))), .95, 1.05, -.005);
+  const chairs = basesAt(spots.map(d => around(d, .06, rand(0, 6.3), tangentFrame(d))), .95, 1.05, -.005);
   instParts(g, chairs, [
     { geo: new THREE.BoxGeometry(.1, .012, .15), mat: W, local: Lm(0, .05, .02), color: b => uCols[(b + 3) % 7] },
     { geo: new THREE.BoxGeometry(.1, .012, .1), mat: W, local: Lm(0, .09, -.08, 1, 1, 1, -.9, 0, 0), color: b => uCols[(b + 3) % 7] },
@@ -1073,6 +1080,37 @@ function buildHawaii(T) {
   const ballTex = stripeTex('#ffffff', '#e8505b', 3);
   const balls = basesAt(scatter(3, d => sand(d), 300), .9, 1.1, 0);
   instParts(g, balls, [{ geo: new THREE.SphereGeometry(.035, 14, 10), mat: new THREE.MeshStandardMaterial({ map: ballTex, roughness: .5 }), local: Lm(0, .035, 0) }]);
+  // 冰淇淋餐車（夜市木瓜牛奶車改造：招牌換成「冰淇淋」，車頂與櫃台放甜筒）
+  const CART_DIR = dirFrom(73.5, 128);
+  obst.push({ dir: CART_DIR, r: .26 });
+  if (cartGLB) new GLTFLoader().parse(cartGLB.slice(0), '', gltf => {
+    const cart = new THREE.Group(), inner = gltf.scene;
+    inner.rotation.y = -Math.PI / 2;                       // 模型正面是 +X，轉成朝向 +Z
+    inner.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    // 招牌：畫布比例與招牌一樣（.64 × .135）
+    const cv = document.createElement('canvas'); cv.width = 768; cv.height = 162; const c = cv.getContext('2d');
+    c.fillStyle = '#fff3de'; c.beginPath(); c.roundRect(4, 4, 760, 154, 40); c.fill();
+    c.strokeStyle = '#ff8fb8'; c.lineWidth = 10; c.stroke();
+    c.fillStyle = '#c2402e'; c.font = 'bold 112px "Microsoft JhengHei", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('冰淇淋', 340, 86);
+    c.fillStyle = '#e8b56a'; c.beginPath(); c.moveTo(640, 140); c.lineTo(608, 74); c.lineTo(672, 74); c.closePath(); c.fill();
+    c.fillStyle = '#ff9ec4'; c.beginPath(); c.arc(640, 62, 34, 0, Math.PI * 2); c.fill();
+    const signTex = new THREE.CanvasTexture(cv); signTex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(.64, .135), new THREE.MeshStandardMaterial({ map: signTex, roughness: .7 }));
+    sign.position.set(.214, .85, 0); sign.rotation.y = Math.PI / 2;
+    inner.add(sign);
+    const coneM = M(0xe0ad62), scoops = [0xffb3cf, 0xfff1c9, 0x9ad9b8, 0xb98a5c].map(c => M(c, { roughness: .6 }));
+    const cone = (x, y, z, h, k) => {
+      const g2 = new THREE.Group(); g2.position.set(x, y, z);
+      const cn = mesh(new THREE.ConeGeometry(h * .33, h, 12), coneM, 0, h / 2, 0); cn.rotation.x = Math.PI; g2.add(cn);
+      g2.add(sph(h * .36, scoops[k % 4], 0, h * 1.08, 0, 12, 10), sph(h * .3, scoops[(k + 1) % 4], 0, h * 1.5, 0, 12, 10));
+      inner.add(g2); return g2;
+    };
+    for (let i = 0; i < 3; i++) cone(.17, .37, .02 + i * .07, .08, i);
+    cone(0, .97, 0, .22, 0).scale.setScalar(1);           // 車頂的大甜筒招牌
+    inner.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    cart.add(inner); cart.scale.setScalar(.58);
+    placeAlong(cart, CART_DIR, tangentFrame(CART_DIR)[1].negate(), -.01); g.add(cart);   // 招牌朝外，從桌布看得到
+  }, e => console.warn('冰淇淋車載入失敗', e));
   // 扶桑花與草叢
   const fl = scatter(60, d => land(d) && !sand(d) && freeOf(obst, d, .08));
   instParts(g, basesAt(fl, .8, 1.3, .02), [
@@ -1415,7 +1453,7 @@ const BUILD = {
 };
 const KIND = { fox: 'ground', sheep: 'ground', rabbit: 'ground', snake: 'ground', bird: 'bird', butterfly: 'fly' };
 const SPEED = { fox: .42, sheep: .22, rabbit: .34, snake: .17, bird: 1.05, butterfly: .42 };
-const MAX_CREATURES = 60;
+const MAX_CREATURES = 30;   // 居民上限：保持桌布順暢（管理頁達上限時會提醒）
 
 /* ---------- 各星球特有的居民 ---------- */
 const eyes = (head, x, y, z, r = .012) => { for (const s of [-1, 1]) head.add(sph(r, M(0x1d1d28), s * x, y, z, 6, 5)); };
@@ -2265,21 +2303,19 @@ function clearCreaturesSilently() {
   }
   updateCount();
 }
+// 換星球：居民歸 0，由使用者自己在新星球上新增
 function switchTheme(id) {
   if (!THEMES[id] || id === THEME) return;
-  themeLists[THEME] = serial();
   clearCreaturesSilently();
   applyTheme(id);
-  if (Array.isArray(themeLists[id])) spawnList(themeLists[id]); else for (const t of THEME_DEFAULTS[id]) addCreature(t, null, true);
   updateCount(); save();
   princeCheer();
 }
 function save() {
   if (MIRROR) return;          // 只有主桌布負責存檔
   try {
-    const lists = { ...themeLists }; delete lists[THEME];
     localStorage.setItem(KEY, JSON.stringify({
-      list: serial(), theme: THEME, lists,
+      list: serial(), theme: THEME,
       spd: +spdEl.value, met: +metEl.value, open: !panel.hidden, outfit: prince.outfit
     }));
   } catch (e) { /* 無法儲存時照常運作 */ }
@@ -2289,13 +2325,12 @@ function load() {
   try { s = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { s = null; }
   if (s && Array.isArray(s.list)) {
     setPrincessOutfit(s.outfit);
-    if (s.lists && typeof s.lists === 'object') for (const k of Object.keys(THEMES)) if (Array.isArray(s.lists[k])) themeLists[k] = s.lists[k];
     if (THEMES[s.theme] && s.theme !== 'classic') applyTheme(s.theme);
     spdEl.value = s.spd ?? 35; metEl.value = s.met ?? 50; panel.hidden = !s.open;
     rotSpeed = spdEl.value / 100 * .2; meteorRate = metEl.value / 50;
     spawnList(s.list);
-  } else {
-    for (const t of ['fox', 'sheep', 'sheep', 'rabbit', 'snake', 'bird', 'bird', 'butterfly', 'butterfly']) addCreature(t, null, true);
+  } else if (dataReady) {
+    for (const t of THEME_DEFAULTS.classic) addCreature(t, null, true);
   }
   updateCount();
 }
@@ -2313,16 +2348,24 @@ const PERSIST_KEYS = ['planet-wallpaper-planet-v1', 'planet-wallpaper-calendar',
 const HAS_SERVER = location.protocol === 'http:' && location.hostname === '127.0.0.1';
 // 本機服務在送出頁面時填入的工作階段金鑰；/data 與 /ai/* 都要帶上，其他網站拿不到
 const PLANET_SESSION = '__PLANET_SESSION__';
+// 讀不到存檔時重試；三次都讀不到就不寫回，免得用空的或預設的居民蓋掉原本的資料
+let dataReady = !HAS_SERVER;
 if (HAS_SERVER) {
-  try {
-    const d = await (await fetch('/data', { cache: 'no-store', headers: { 'X-Planet-Session': PLANET_SESSION } })).json();
-    for (const k of PERSIST_KEYS) if (typeof d[k] === 'string' && localStorage.getItem(k) === null) localStorage.setItem(k, d[k]);
-  } catch (e) { /* 讀不到就用預設值 */ }
+  for (let attempt = 0; attempt < 3 && !dataReady; attempt++) {
+    try {
+      const r = await fetch('/data', { cache: 'no-store', headers: { 'X-Planet-Session': PLANET_SESSION } });
+      if (!r.ok) throw new Error('data ' + r.status);
+      const d = await r.json();
+      for (const k of PERSIST_KEYS) if (typeof d[k] === 'string' && localStorage.getItem(k) === null) localStorage.setItem(k, d[k]);
+      dataReady = true;
+    } catch (e) { await new Promise(r => setTimeout(r, 800)); }
+  }
+  if (!dataReady) console.warn('讀不到存檔，這次不會寫回 data.json');
 }
 const snapshot = () => { const d = {}; try { for (const k of PERSIST_KEYS) { const v = localStorage.getItem(k); if (v !== null) d[k] = v; } } catch (e) { /* 忽略 */ } return JSON.stringify(d); };
 let lastPushed = snapshot();
 function pushData(beacon) {
-  if (!HAS_SERVER || MIRROR) return;
+  if (!HAS_SERVER || MIRROR || !dataReady) return;
   const s = snapshot();
   if (s === lastPushed || s === '{}') return;
   lastPushed = s;
@@ -2364,7 +2407,7 @@ function runCmd(c) {
     pushData(false);
     return;
   }
-  if (c.a === 'add') addCreature(c.t);
+  if (c.a === 'add') { if (creatures.length >= MAX_CREATURES) princeSay('❗'); else addCreature(c.t); }
   else if (c.a === 'undo') creatures.length && removeCreature(creatures[creatures.length - 1]);
   else if (c.a === 'clear') while (creatures.length) removeCreature(creatures[0]);
   else if (c.a === 'shower') { showerLeft = 12; showerClock = 0; try { localStorage.setItem('planet-wallpaper-shower', String(Date.now())); } catch (e) { /* 忽略 */ } }
