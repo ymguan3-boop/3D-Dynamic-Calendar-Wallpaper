@@ -1,10 +1,10 @@
 {
-    "passed":  10,
-    "total":  10,
+    "passed":  16,
+    "total":  16,
     "checks":  {
                    "classify_birthday_as_S":  {
                                                   "pass":  true,
-                                                  "detail":  "m8df4e7eabbedbd957a64b"
+                                                  "detail":  "m8df4e7f5ef6a17150924d"
                                               },
                    "dedupe_on_write":  {
                                            "pass":  true,
@@ -41,7 +41,46 @@
                    "old_chat_summarised_at_10MB":  {
                                                        "pass":  true,
                                                        "detail":  "old unsummarised=0 digests=47 disk 12.7 MB"
-                                                   }
+                                                   },
+                   "cap_refuses_writes":  {
+                                              "pass":  true,
+                                              "detail":  "error=memory_full disk 20.0 MB"
+                                          },
+                   "S_memories_kept":  {
+                                           "pass":  true,
+                                           "detail":  3
+                                       },
+                   "B_and_C_evicted_first":  {
+                                                 "pass":  true,
+                                                 "detail":  "B=0 C=0"
+                                             },
+                   "restart_keeps_state":  {
+                                               "pass":  true,
+                                               "detail":  "15425 vs 15425"
+                                           },
+                   "logs_have_no_content":  {
+                                                "pass":  true,
+                                                "detail":  [
+                                                               "memory.add S",
+                                                               "memory.add A",
+                                                               "memory.add merged",
+                                                               "memory.add conflict",
+                                                               "memory.delete 1",
+                                                               "memory.recovered_from_backup",
+                                                               "memory.delete 2",
+                                                               "memory.maintain e300 d0 s0 m0 x0",
+                                                               "memory.maintain e0 d199 s0 m0 x0",
+                                                               "memory.maintain e0 d0 s8994 m0 x0",
+                                                               "memory.maintain e0 d0 s7495 m0 x0",
+                                                               "memory.maintain e0 d0 s10493 m199 x0",
+                                                               "memory.maintain e0 d0 s0 m0 x56",
+                                                               "memory.full"
+                                                           ]
+                                            },
+                   "export_is_encrypted":  {
+                                               "pass":  true,
+                                               "detail":  "21.1 MB"
+                                           }
                },
     "steps":  [
                   {
@@ -79,7 +118,7 @@
                   },
                   {
                       "step":  "B batch, age 58 days",
-                      "diskMB":  4.95,
+                      "diskMB":  4.96,
                       "rawMB":  4.77,
                       "items":  5003,
                       "S":  3,
@@ -123,7 +162,7 @@
                   },
                   {
                       "step":  "B batch, age 54 days",
-                      "diskMB":  1.01,
+                      "diskMB":  1.02,
                       "rawMB":  1.6,
                       "items":  1710,
                       "S":  3,
@@ -156,7 +195,7 @@
                   },
                   {
                       "step":  "B batch, age 51 days",
-                      "diskMB":  6.84,
+                      "diskMB":  6.85,
                       "rawMB":  6.22,
                       "items":  6210,
                       "S":  3,
@@ -222,7 +261,7 @@
                   },
                   {
                       "step":  "B batch, age 45 days",
-                      "diskMB":  6.85,
+                      "diskMB":  6.86,
                       "rawMB":  6.23,
                       "items":  6216,
                       "S":  3,
@@ -299,7 +338,7 @@
                   },
                   {
                       "step":  "B batch, age 38 days",
-                      "diskMB":  8.81,
+                      "diskMB":  8.82,
                       "rawMB":  7.78,
                       "items":  7722,
                       "S":  3,
@@ -321,7 +360,7 @@
                   },
                   {
                       "step":  "B batch, age 36 days",
-                      "diskMB":  1.05,
+                      "diskMB":  1.04,
                       "rawMB":  1.62,
                       "items":  1728,
                       "S":  3,
@@ -354,7 +393,7 @@
                   },
                   {
                       "step":  "B batch, age 33 days",
-                      "diskMB":  6.88,
+                      "diskMB":  6.87,
                       "rawMB":  6.24,
                       "items":  6228,
                       "S":  3,
@@ -453,7 +492,7 @@
                   },
                   {
                       "step":  "B batch, age 24 days",
-                      "diskMB":  1.06,
+                      "diskMB":  1.07,
                       "rawMB":  1.64,
                       "items":  1740,
                       "S":  3,
@@ -486,7 +525,7 @@
                   },
                   {
                       "step":  "B batch, age 21 days",
-                      "diskMB":  6.89,
+                      "diskMB":  6.9,
                       "rawMB":  6.26,
                       "items":  6240,
                       "S":  3,
@@ -497,7 +536,7 @@
                   },
                   {
                       "step":  "B batch, age 20 days",
-                      "diskMB":  8.83,
+                      "diskMB":  8.84,
                       "rawMB":  7.8,
                       "items":  7740,
                       "S":  3,
@@ -563,7 +602,7 @@
                   },
                   {
                       "step":  "B batch, age 14 days",
-                      "diskMB":  8.84,
+                      "diskMB":  8.85,
                       "rawMB":  7.81,
                       "items":  7746,
                       "S":  3,
@@ -585,7 +624,7 @@
                   },
                   {
                       "step":  "B batch, age 12 days",
-                      "diskMB":  3.03,
+                      "diskMB":  3.02,
                       "rawMB":  3.19,
                       "items":  3251,
                       "S":  3,
@@ -618,7 +657,7 @@
                   },
                   {
                       "step":  "B batch, age 9 days",
-                      "diskMB":  8.86,
+                      "diskMB":  8.85,
                       "rawMB":  7.81,
                       "items":  7751,
                       "S":  3,
@@ -662,7 +701,7 @@
                   },
                   {
                       "step":  "A batch",
-                      "diskMB":  14.69,
+                      "diskMB":  14.68,
                       "rawMB":  12.44,
                       "items":  12251,
                       "S":  3,
@@ -706,7 +745,7 @@
                   },
                   {
                       "step":  "A batch",
-                      "diskMB":  8.84,
+                      "diskMB":  8.83,
                       "rawMB":  7.77,
                       "items":  7559,
                       "S":  3,
@@ -728,7 +767,7 @@
                   },
                   {
                       "step":  "A batch",
-                      "diskMB":  12.73,
+                      "diskMB":  12.72,
                       "rawMB":  10.85,
                       "items":  10559,
                       "S":  3,
@@ -739,7 +778,7 @@
                   },
                   {
                       "step":  "A batch",
-                      "diskMB":  14.68,
+                      "diskMB":  14.66,
                       "rawMB":  12.39,
                       "items":  12059,
                       "S":  3,
@@ -750,7 +789,7 @@
                   },
                   {
                       "step":  "A batch",
-                      "diskMB":  16.63,
+                      "diskMB":  16.61,
                       "rawMB":  13.94,
                       "items":  13559,
                       "S":  3,
@@ -761,13 +800,46 @@
                   },
                   {
                       "step":  "A batch",
-                      "diskMB":  18.58,
+                      "diskMB":  18.55,
                       "rawMB":  15.48,
                       "items":  15059,
                       "S":  3,
                       "A":  15000,
                       "B":  55,
                       "C":  1,
+                      "D":  0
+                  },
+                  {
+                      "step":  "A batch",
+                      "diskMB":  19.98,
+                      "rawMB":  15.84,
+                      "items":  15425,
+                      "S":  3,
+                      "A":  15422,
+                      "B":  0,
+                      "C":  0,
+                      "D":  0
+                  },
+                  {
+                      "step":  "cap reached",
+                      "diskMB":  19.98,
+                      "rawMB":  15.84,
+                      "items":  15425,
+                      "S":  3,
+                      "A":  15422,
+                      "B":  0,
+                      "C":  0,
+                      "D":  0
+                  },
+                  {
+                      "step":  "restart",
+                      "diskMB":  19.98,
+                      "rawMB":  15.84,
+                      "items":  15425,
+                      "S":  3,
+                      "A":  15422,
+                      "B":  0,
+                      "C":  0,
                       "D":  0
                   }
               ],
@@ -783,6 +855,9 @@
                 "memory.maintain e0 d199 s0 m0 x0",
                 "memory.maintain e0 d0 s8994 m0 x0",
                 "memory.maintain e0 d0 s7495 m0 x0",
-                "memory.maintain e0 d0 s10493 m199 x0"
+                "memory.maintain e0 d0 s10493 m199 x0",
+                "memory.maintain e0 d0 s0 m0 x56",
+                "memory.full",
+                "memory.export 15425"
             ]
 }

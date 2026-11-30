@@ -55,5 +55,12 @@
 - **雲端回覆不可信**：只用來顯示和朗讀。即使回覆裡夾帶指令格式（例如 `{"a":"cal-remove"}`）也不會被執行；行事曆只有經使用者確認的提案能寫入。
 - **限制**：雲端回覆與網路搜尋結果可能有錯，畫面會標示「有上網查詢，內容請自行查證」。
 
-## Defender 掃描
-（最終建置後的掃描結果，由 TEST-REPORT 一併記錄。）
+## Defender 掃描（最終建置，2026-11-30 09:22）
+病毒碼 1.463.531.0，`MpCmdRun -Scan -ScanType 3 -DisableRemediation`：
+
+| 對象 | 結果 |
+|---|---|
+| `download/小公主AI-Lite-安裝包.zip`（SHA-256 `1545a5c8…d266`） | found no threats |
+| `download/星球桌布-安裝包.zip`（SHA-256 `df03dd56…c790`） | found no threats |
+| `dist/小公主AI-Lite-安裝包/`（解壓後全部檔案，含 wasm、onnx、js） | found no threats |
+| 安裝時編譯的 `PlanetWallpaper.exe`（前一次安裝，SHA-256 `202c36bd…ff39`） | found no threats |

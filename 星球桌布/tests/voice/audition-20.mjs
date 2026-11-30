@@ -55,7 +55,10 @@ for (const [kind, text] of LINES) {
     parts.push(y, new Float32Array(1920));
   }
   const all = new Float32Array(parts.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
-  rows.push({ kind, text, uri: 'data:audio/wav;base64,' + wav(all).toString('base64') });
+  const name = String(rows.length + 1).padStart(2, '0') + '.wav';
+  fs.mkdirSync(path.join(root, 'tests', 'voice', 'out-audition', '20句'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'tests', 'voice', 'out-audition', '20句', name), wav(all));
+  rows.push({ kind, text, uri: '20句/' + name });   // 獨立音檔：部分預覽器會擋下頁面內嵌的 data: 音訊
 }
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const dims = ['自然度', '臺灣口音', '清晰度', '活潑可愛', '斷句'];
