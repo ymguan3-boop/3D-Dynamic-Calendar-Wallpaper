@@ -15,7 +15,7 @@ const STORY_UNLOCK = [2, 3, 4, 6];
 
 /* 開啟 Groq 時哪些話交給雲端。行事曆的新增、修改、刪除、查詢一律留在本機。 */
 const CHAT_MARK = /多少|幾度|嗎|吗|呢|什麼|什么|怎麼|怎么|如何|為什麼|为什么|哪|誰|谁|推薦|推荐|適合|适合|好不好|要不要|可不可以|會不會|請問|聊|覺得|觉得|幫我查|帮我查|查一下|告訴我|告诉我/;
-const NEEDS_SEARCH = /天氣|天气|氣溫|气温|下雨|降雨|帶傘|带伞|颱風|台风|地震|停班|停課|新聞|新闻|時事|頭條|股價|股市|股票|匯率|汇率|油價|金價|比賽|比分|戰績|賽事|上映|最新|最近|景點|營業|開放時間|票價|上網查|搜尋|搜索|查一下|現在.{0,8}(多少|價)/;
+const NEEDS_SEARCH = /天氣|天气|氣溫|气温|下雨|降雨|帶傘|带伞|颱風|台风|地震|停班|停課|新聞|新闻|時事|頭條|股價|股市|股票|匯率|汇率|油價|金價|比賽|比分|戰績|賽事|上映|最新消息|最新新聞|最近的新聞|景點|營業|開放時間|票價|上網查|搜尋|搜索|查一下|現在.{0,8}(多少|價)/;
 const LOCAL_FALLBACK = ['greet', 'self_intro', 'feeling', 'story', 'praise', 'thanks', 'bye', 'residents', 'planet'];
 export function goesToCloud(p, text) {
   const s = String(text);
@@ -252,6 +252,8 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
   const forgetChat = () => { chat = []; lastSearch = false; };
   const CLOUD_ERROR = {
     rate_limited: '我問得太快了，Groq 要我休息一下，大概一分鐘後再問我一次好嗎？',
+    gateway_error: 'Groq 剛剛沒有回答成功，可以再問我一次嗎？',
+    write_failed: '我剛剛有點忙不過來，再說一次好嗎？',
     offline: '我現在連不上網路耶，等一下再試試看。行程的事情我還是可以幫你喔。',
     bad_key: 'Groq 金鑰好像不能用了，請到管理視窗的「對話」重新貼上金鑰喔。',
     model_unavailable: 'Groq 現在沒有我需要的模型，可能需要更新程式喔。',

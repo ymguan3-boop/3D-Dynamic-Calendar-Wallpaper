@@ -47,7 +47,7 @@ test('自有程式沒有動態執行程式碼或系統指令入口', () => {
   }
   // lpw.ps1 只允許啟動 Edge（Start-Process / Process.Start 只在 Start-Edge 與 Open-* 裡）
   const lpw = read('installer/lpw.ps1');
-  for (const m of lpw.matchAll(/Start-Process[^\n]*/g)) if (!/msedge|\$edge|Get-EdgePath|\$exe/i.test(m[0])) bad.push('lpw.ps1: ' + m[0].trim());
+  for (const m of lpw.matchAll(/Start-Process[^\n]*/g)) if (!/msedge|\$edge|Get-EdgePath|\$exe|^Start-Process -FilePath \$uninstaller -ArgumentList 'uninstall'/i.test(m[0].trim())) bad.push('lpw.ps1: ' + m[0].trim());
   assert.deepEqual(bad, []);
 });
 

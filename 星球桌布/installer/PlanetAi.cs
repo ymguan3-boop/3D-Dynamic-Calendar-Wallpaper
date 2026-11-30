@@ -137,8 +137,15 @@ public static class PlanetAi {
   static void WriteProtected(string file, string text) {
     byte[] enc = System.Security.Cryptography.ProtectedData.Protect(Encoding.UTF8.GetBytes(text), Entropy, System.Security.Cryptography.DataProtectionScope.CurrentUser);
     string tmp = file + ".tmp";
-    File.WriteAllText(tmp, Magic + Convert.ToBase64String(enc), new UTF8Encoding(false));
-    if (File.Exists(file)) File.Replace(tmp, file, null); else File.Move(tmp, file);
+    for (int attempt = 0; ; attempt++) {
+      try {
+        File.WriteAllText(tmp, Magic + Convert.ToBase64String(enc), new UTF8Encoding(false));
+        if (File.Exists(file)) File.Replace(tmp, file, null); else File.Move(tmp, file);
+        return;
+      } catch (IOException) { if (attempt >= 4) throw; }
+        catch (UnauthorizedAccessException) { if (attempt >= 4) throw; }
+      System.Threading.Thread.Sleep(60 * (attempt + 1));
+    }
   }
   static string ReadProtected(string file) {
     string all = File.ReadAllText(file, Encoding.UTF8);
@@ -187,7 +194,7 @@ public static class PlanetAi {
     try { if (File.Exists(SettingsFile)) settings = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(SettingsFile, Encoding.UTF8)) ?? new Dictionary<string, object>(); }
     catch { settings = new Dictionary<string, object>(); }
     Default("mode", "official"); Default("hotkey", "Ctrl+Alt+P"); Default("subtitles", true); Default("maskTitles", false);
-    Default("greetCooldown", 15); Default("greetPerHour", 2); Default("cloudConsent", false); Default("voice", ""); Default("cloudStt", false); Default("city", ""); Default("memEnabled", true); Default("memAuto", false); Default("quietHours", true);
+    Default("greetCooldown", 15); Default("greetPerHour", 2); Default("cloudConsent", false); Default("voice", ""); Default("cloudStt", false); Default("city", ""); Default("memEnabled", true); Default("memAuto", false); Default("quietHours", true); Default("persona", "lively"); Default("callMe", "");
     if (!settings.ContainsKey("install")) settings["install"] = NewToken().Substring(0, 24);
     EnforcePolicy(); SaveSettings();
     Hotkey.Desired = Str("hotkey");
@@ -205,6 +212,8 @@ public static class PlanetAi {
 
   // ---------- speech / subtitle feed for the wallpaper (memory only) ----------
   static string speech = "{\"seq\":0}";
+  static int hostRequested;
+  public static int TakeHostRequest() { return System.Threading.Interlocked.Exchange(ref hostRequested, 0); }
   static int chatRequested;
   public static bool TakeChatRequest() { return System.Threading.Interlocked.Exchange(ref chatRequested, 0) == 1; }
   public static void RequestChat() { lock (sync) lastChatRequest = DateTime.UtcNow; System.Threading.Interlocked.Exchange(ref voiceRequested, 1); System.Threading.Interlocked.Exchange(ref chatRequested, 1); }
@@ -215,7 +224,7 @@ public static class PlanetAi {
   static readonly Dictionary<string, DateTime> committed = new Dictionary<string, DateTime>();
   static readonly string[] Emotions = { "idle", "blink", "happy", "talk", "shy", "star", "sad", "wow" };
   static readonly string[] PostRoutes = { "/ai/calendar/propose", "/ai/calendar/commit", "/ai/speech", "/ai/open-chat", "/ai/groq-key", "/ai/voice", "/ai/mode", "/ai/settings", "/ai/log/clear", "/ai/cloud", "/ai/transcribe",
-    "/ai/memory/list", "/ai/memory/add", "/ai/memory/update", "/ai/memory/delete", "/ai/memory/recall", "/ai/memory/compact", "/ai/memory/export", "/ai/memory/touch" };
+    "/ai/memory/list", "/ai/memory/add", "/ai/memory/update", "/ai/memory/delete", "/ai/memory/recall", "/ai/memory/compact", "/ai/memory/export", "/ai/memory/touch", "/ai/host/stop", "/ai/host/uninstall" };
   static readonly string[] Gestures ={ "", "wave", "pet", "reach", "water", "stars", "thumb", "cheer", "sit" };
 
   static Dictionary<string, object> Calendar(out int rev) {
@@ -309,7 +318,7 @@ public static class PlanetAi {
 
   // ---------- routes ----------
   public static AiResponse Handle(string method, string path, string[] headers, Func<int, string> readBody, string wallpaperLog) {
-    if (!Enabled && path != "/ai/status" && path != "/ai/feed") return AiResponse.Json(404, Err(404, "ai_not_installed"));
+    if (!Enabled && path != "/ai/status" && path != "/ai/feed" && path != "/ai/host/stop" && path != "/ai/host/uninstall") return AiResponse.Json(404, Err(404, "ai_not_installed"));
     if (path == "/ai/status" && method == "GET") {
       lock (sync) {
         EnforcePolicy();
@@ -352,6 +361,14 @@ public static class PlanetAi {
     }
     var body = Parse(readBody(path == "/ai/transcribe" ? 1500000 : 16384));
     if (body == null) return AiResponse.Json(400, Err(400, "bad_json"));
+    if (path == "/ai/host/stop" || path == "/ai/host/uninstall") {
+      // the page asks twice; the body must also carry the matching confirmation word
+      bool stop = path == "/ai/host/stop";
+      if (S(body, "confirm") != (stop ? "stop" : "uninstall")) return AiResponse.Json(400, Err(400, "not_confirmed"));
+      System.Threading.Interlocked.Exchange(ref hostRequested, stop ? 1 : 2);
+      Log(stop ? "host.stop requested" : "host.uninstall requested");
+      return AiResponse.Json(200, "{\"ok\":true}");
+    }
     if (path == "/ai/calendar/propose") return Propose(body);
     if (path == "/ai/calendar/commit") return Commit(body);
     if (path == "/ai/speech") {
@@ -407,6 +424,8 @@ public static class PlanetAi {
           if ((bool)stt && (LockOfficial || !AllowCloud)) return AiResponse.Json(403, Err(403, "locked_by_policy"));
           settings["cloudStt"] = stt;
         }
+        string persona = S(body, "persona"); if (persona != null && Array.IndexOf(new[] { "lively", "gentle", "shy", "smart" }, persona) >= 0) settings["persona"] = persona;
+        string callMe = S(body, "callMe"); if (callMe != null) { callMe = callMe.Trim(); if (callMe.Length > 10 || Regex.IsMatch(callMe, "[^\\p{L}\\p{N} ]")) return AiResponse.Json(400, Err(400, "bad_name")); settings["callMe"] = callMe; }
         string city = S(body, "city"); if (city != null) { city = city.Trim(); if (city.Length > 20 || Regex.IsMatch(city, "[^\\p{L}\\p{N} ]")) return AiResponse.Json(400, Err(400, "bad_city")); settings["city"] = city; }
         foreach (var k in new[] { "greetCooldown", "greetPerHour" }) { object v; if (body.TryGetValue(k, out v) && v is int && (int)v >= (k == "greetCooldown" ? 15 : 0) && (int)v <= (k == "greetCooldown" ? 240 : 2)) settings[k] = v; }
         string voice = S(body, "voice"); if (voice != null && voice.Length <= 120 && !Regex.IsMatch(voice, "[\\u0000-\\u001f<>]")) settings["voice"] = voice;
@@ -426,7 +445,7 @@ public static class PlanetAi {
   }
   static Dictionary<string, object> PublicSettings() {
     var d = new Dictionary<string, object>();
-    foreach (var k in new[] { "mode", "hotkey", "subtitles", "maskTitles", "greetCooldown", "greetPerHour", "voice", "cloudStt", "city", "memEnabled", "memAuto", "quietHours" }) { object v; if (settings.TryGetValue(k, out v)) d[k] = v; }
+    foreach (var k in new[] { "mode", "hotkey", "subtitles", "maskTitles", "greetCooldown", "greetPerHour", "voice", "cloudStt", "city", "memEnabled", "memAuto", "quietHours", "persona", "callMe" }) { object v; if (settings.TryGetValue(k, out v)) d[k] = v; }
     return d;
   }
 
@@ -537,8 +556,11 @@ public static class PlanetAi {
   static string SystemPrompt(bool search) {
     var now = DateTime.Now;
     string[] week = { "日", "一", "二", "三", "四", "五", "六" };
-    string city; lock (sync) city = Str("city");
-    return "你是住在小星球上的小公主，個性溫柔、好奇、活潑，正在用語音和使用者聊天。" +
+    string city, persona, callMe; lock (sync) { city = Str("city"); persona = Str("persona"); callMe = Str("callMe"); }
+    string trait = persona == "shy" ? "個性害羞、說話輕聲細語，偶爾會不好意思" : persona == "smart" ? "個性知性、喜歡分享小知識，說明清楚又有條理" :
+                   persona == "gentle" ? "個性溫柔體貼、很會關心人" : "個性活潑開朗、好奇心很強，說話充滿元氣";
+    return "你是住在小星球上的小公主（成年的虛構角色），" + trait + "，正在用語音和使用者聊天，像好朋友一樣自然地回應、會接話也會反問。" +
+      (callMe.Length > 0 ? "稱呼使用者為「" + callMe + "」。" : "") +
       "一律使用臺灣人日常說話的繁體中文和臺灣用語，語氣親切自然，可以偶爾加「喔、耶、唷、啦」，不要用中國大陸用語。" +
       "回答會直接唸出來：不要用 Markdown、條列符號、表情符號、網址或引用標記，盡量不要夾雜英文。" +
       "一般聊天回答一到三句；問天氣或新聞時最多六句，新聞挑最重要的三則各用一句話說。" +
@@ -595,9 +617,15 @@ public static class PlanetAi {
     var user = new Dictionary<string, object>(); user["role"] = "user"; user["content"] = Redact(text, ref hidden); messages.Add(user);
     if (hidden > 0) Log("cloud.redacted " + hidden);
 
+    int status = 0;
+    // pass 0: as requested; pass 1: when web search failed, ask once more without search instead of giving up
+    for (int pass = 0; pass < 2; pass++) {
+    if (pass == 1) {
+      if (!search || status == 0 || status == 401 || status == 403 || status == 429) break;
+      search = false; ((Dictionary<string, object>)messages[0])["content"] = SystemPrompt(false); Log("cloud.search_retry_without_search");
+    }
     var models = Models(key, search ? AllowSearch : AllowChat);
     if (models.Count == 0) { Log("cloud.no_model"); return AiResponse.Json(503, Err(503, "model_unavailable")); }
-    int status = 0;
     for (int attempt = 0; attempt < models.Count && attempt < 2; attempt++) {
       var p = new Dictionary<string, object>();
       p["model"] = models[attempt]; p["messages"] = messages; if (models[attempt].StartsWith("openai/", StringComparison.Ordinal)) p["reasoning_effort"] = "low";
@@ -622,6 +650,7 @@ public static class PlanetAi {
         if (status == 429) lock (sync) pausedUntil = DateTime.UtcNow.AddMinutes(1);
         if (status == 0 || status == 401 || status == 403) break;   // the other model would fail the same way
       } catch { Log("cloud.fail error"); status = 502; }
+    }
     }
     return AiResponse.Json(503, Err(503, FailCode(status)));
   }

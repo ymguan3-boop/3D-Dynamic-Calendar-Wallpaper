@@ -157,6 +157,8 @@
     </div>
     <div class="key-tools"><label for="groqKey">Groq API 金鑰</label><input id="groqKey" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…"><button class="btn cream" id="saveKey">儲存金鑰</button><a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">申請免費 Groq API 金鑰 ↗</a><small id="keyState" role="status"></small></div>
     <div class="ai-row"><label><input type="checkbox" id="aiStt">用 Groq 辨識語音（較準確；錄音會傳到 Groq）</label></div>
+    <div class="ai-row"><label>小公主的個性（Groq 聊天時使用）</label><select id="aiPersona"><option value="lively">活潑開朗</option><option value="gentle">溫柔體貼</option><option value="shy">害羞內向</option><option value="smart">知性博學</option></select></div>
+    <div class="ai-row"><label>小公主怎麼稱呼你（選填）</label><input type="text" id="aiCallMe" maxlength="10" placeholder="例如：毅明哥哥"></div>
     <div class="ai-row"><label>所在地（問天氣時使用，選填）</label><input type="text" id="aiCity" maxlength="20" placeholder="例如：宜蘭縣"></div>
     <div class="note">Groq AI 開啟後可以聊天，也能上網查天氣和新聞。送到 Groq 的是你的聊天內容、所在地和最近幾句聊天；行事曆留在這台電腦。網路查到的資訊可能有錯，重要事情請再查證。</div>
     <div class="ai-row"><label><input type="checkbox" id="aiMask">桌面隱藏行程名稱（只顯示「行程」）</label></div>
@@ -193,6 +195,12 @@
       <button class="opt" data-disp="all" data-art="display-all">同時顯示</button>
     </div>
     <div class="note">切換後約 3 秒生效，桌布會自動配合各螢幕的解析度。只有一個螢幕時一律顯示在主螢幕。</div>
+    <div class="ttl" style="margin-top:16px">關閉與移除</div>
+    <div class="row">
+      <button class="btn cream" id="hostStop">關閉小公主桌布並還原原本的桌布</button>
+      <button class="btn cream" id="hostUninstall">解除安裝</button>
+    </div>
+    <div class="note">關閉後會換回你原本的 Windows 桌布；想再開啟時，從開始功能表點「星球桌布」即可（下次登入也會自動啟動）。解除安裝會先再詢問一次要不要保留行事曆、記憶等資料。</div>
   </section>
 
   <section class="card" id="residentsCard" hidden>
@@ -524,7 +532,7 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
       $('saveKey').disabled = !st.cloudAllowed;
       const set = st.settings || {};
       $('aiStt').checked = !!set.cloudStt; $('aiStt').disabled = !st.cloudAllowed || !st.cloudConfigured;
-      $('aiCity').value = set.city || '';
+      $('aiCity').value = set.city || ''; $('aiPersona').value = set.persona || 'lively'; $('aiCallMe').value = set.callMe || '';
       $('quietOn').checked = set.quietHours !== false;
       $('aiMask').checked = !!set.maskTitles;
       $('aiHotkey').value = set.hotkey || 'Ctrl+Alt+P'; $('aiHotkeyShow').textContent = set.hotkey || 'Ctrl+Alt+P';
@@ -535,8 +543,8 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
   $('aiOpen').onclick = async () => { try { const r = await aiPost('/ai/open-chat'); toast(r.ok ? '正在開啟語音對話…' : '無法開啟'); } catch (e) { toast('桌布沒有執行'); } };
   $('aiSave').onclick = async () => {
     const cool = Math.max(15, Math.min(240, parseInt($('aiCool').value, 10) || 15));
-    const r = await aiPost('/ai/settings', { maskTitles: $('aiMask').checked, hotkey: $('aiHotkey').value.trim() || 'Ctrl+Alt+P', greetCooldown: cool, city: $('aiCity').value.trim() });
-    toast(r.ok ? '對話設定已儲存' : '請檢查快速鍵（例如 Ctrl+Alt+P）和所在地（只能用文字）');
+    const r = await aiPost('/ai/settings', { maskTitles: $('aiMask').checked, hotkey: $('aiHotkey').value.trim() || 'Ctrl+Alt+P', greetCooldown: cool, city: $('aiCity').value.trim(), persona: $('aiPersona').value, callMe: $('aiCallMe').value.trim() });
+    toast(r.ok ? '對話設定已儲存' : '請檢查快速鍵（例如 Ctrl+Alt+P）、所在地和稱呼（只能用文字，最多 10 個字）');
     setTimeout(loadAi, 1500);
   };
   // 錄音要送到雲端：開啟時另外確認一次
@@ -580,6 +588,19 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
     if (!r.items?.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = '還沒有記憶'; box.append(e); }
     else r.items.forEach(it => box.append(memRow(it)));
     memStats();
+  /* ---------- 關閉桌布／解除安裝（各確認兩次） ---------- */
+  $('hostStop').onclick = async () => {
+    if (!confirm('要關閉小公主桌布，換回原本的 Windows 桌布嗎？')) return;
+    if (!confirm('再確認一次：真的要關閉嗎？（之後可從開始功能表的「星球桌布」重新開啟）')) return;
+    const r = await aiPost('/ai/host/stop', { confirm: 'stop' }).catch(() => null);
+    toast(r && r.ok ? '正在關閉並還原原本的桌布…' : '沒有辦法關閉，請稍後再試');
+  };
+  $('hostUninstall').onclick = async () => {
+    if (!confirm('要解除安裝星球桌布嗎？')) return;
+    if (!confirm('再確認一次：真的要解除安裝嗎？接下來會開啟解除安裝程式，並詢問要不要保留你的資料。')) return;
+    const r = await aiPost('/ai/host/uninstall', { confirm: 'uninstall' }).catch(() => null);
+    toast(r && r.ok ? '正在開啟解除安裝程式…' : '沒有辦法開啟解除安裝程式，可從開始功能表的「解除安裝星球桌布」執行');
+  };
   }
   $('memList').onclick = showMem; $('memSearch').onclick = showMem;
   $('memCompact').onclick = async () => { const r = await (await aiPost('/ai/memory/compact')).json(); toast(`整理完成：${mb(r.before)} → ${mb(r.after)}`); memStats(); };

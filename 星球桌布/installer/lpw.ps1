@@ -844,6 +844,20 @@ switch ($Action) {
       Start-Sleep -Seconds 1
       if ([LPW]::TakeManagerRequest()) { Open-Manager }
       if ([PlanetAi]::TakeChatRequest()) { Open-Chat }
+      $hostReq = [PlanetAi]::TakeHostRequest()
+      if ($hostReq -eq 1) {
+        # 管理頁「關閉小公主桌布並還原原本的桌布」（已在頁面確認兩次）
+        Log 'stop requested from control page'
+        Stop-OurEdge $ManagerProfileDir; Stop-OurEdge $ProfileDir
+        Start-Sleep -Milliseconds 500; Restore-Desktop; Remove-Item $PidFile -ErrorAction SilentlyContinue; Log 'stopped'
+        exit 0
+      }
+      if ($hostReq -eq 2) {
+        # 管理頁「解除安裝」（已在頁面確認兩次；解除安裝程式還會再問一次）
+        Log 'uninstall requested from control page'
+        $uninstaller = Join-Path $App 'PlanetWallpaper.exe'
+        if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList 'uninstall' } else { Log 'uninstaller not found' }
+      }
       Restore-Placement
       if ((++$tick % 3) -ne 0) { continue }
       $S = $script:S

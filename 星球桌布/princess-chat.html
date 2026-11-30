@@ -58,6 +58,8 @@
   #mic.busy{background:var(--kraft);color:var(--ink)}
   @keyframes pulse{50%{box-shadow:0 0 0 5px rgba(168,67,47,.25)}}
   #live{min-height:18px;margin-top:6px;font-size:12px;color:var(--ink-dim)}
+  #level{height:6px;margin-top:6px;border-radius:3px;background:var(--line);overflow:hidden}
+  #level i{display:block;height:100%;width:0;background:var(--sage-d);transition:width .08s}
   .credit{position:fixed;right:10px;bottom:8px;font-size:11.5px;letter-spacing:.18em;color:var(--wood-d);font-family:var(--serif);
     padding:3px 10px;border-radius:999px;background:rgba(251,246,234,.92);border:1px dashed var(--stitch);pointer-events:none}
 </style>
@@ -84,6 +86,7 @@
     <button type="button" class="chip" id="voicePreview">試聽</button>
   </div>
   <div id="log" aria-live="polite"></div>
+  <div id="level" hidden title="麥克風音量"><i></i></div>
   <div id="live"></div>
   <form id="form" autocomplete="off">
     <button type="button" class="btn" id="mic" title="按住說話（最長 30 秒），放開送出；按 Esc 取消">🎙 按住說話</button>
@@ -413,6 +416,20 @@ function wavBase64(chunks) {
   for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
   return btoa(bin);
 }
+// 把任何取樣率轉成 16 kHz：先依比例平均（低通），再線性內插
+function makeResampler(from, to) {
+  if (from === to) return x => new Float32Array(x);
+  const ratio = from / to, k = Math.max(1, Math.round(ratio)); let carry = new Float32Array(0), pos = 0;
+  return x => {
+    const buf = new Float32Array(carry.length + x.length); buf.set(carry); buf.set(x, carry.length);
+    const out = []; let t = pos;
+    for (; t + k < buf.length; t += ratio) { const j = Math.floor(t); let s = 0; for (let n = 0; n < k; n++) s += buf[j + n]; out.push(s / k); }
+    const keep = Math.floor(t); carry = buf.slice(keep); pos = t - keep;
+    return Float32Array.from(out);
+  };
+}
+// 錄音時的音量條：讓使用者看得到麥克風有沒有收到聲音
+function showLevel(rms) { const bar = $('level'); if (!bar) return; bar.hidden = false; bar.firstElementChild.style.width = Math.min(100, Math.round(Math.sqrt(rms) * 220)) + '%'; }
 async function startRec() {
   if (preparing || rec || busy) return;
   preparing = true; clearTimeout(idleTimer);
@@ -427,20 +444,27 @@ async function startRec() {
     const ready = cloud ? null : ensureModel(); ready?.catch(() => {});
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     if (!holding) { stream.getTracks().forEach(t => t.stop()); resetMic(); return; }
-    const ctx = new AudioContext({ sampleRate: RATE });
-    const r = rec = { stream, ctx, cloud, chunks: [], session: null, fed: 0, floor: 0.004, heard: 0, lastSound: 0, started: performance.now(), stopped: false };
+    // 用麥克風原生的取樣率收音，再自己轉成 16 kHz（有些麥克風／驅動在強制 16 kHz 的 AudioContext 下收不到聲音）
+    const ctx = new AudioContext();
+    await ctx.resume();
+    const down = makeResampler(ctx.sampleRate, RATE);
+    const r = rec = { stream, ctx, cloud, chunks: [], session: null, fed: 0, floor: 0.003, heard: 0, peak: 0, lastSound: 0, started: performance.now(), stopped: false };
     r.src = ctx.createMediaStreamSource(stream);
-    r.node = ctx.createScriptProcessor(2048, 1, 1);
+    r.node = ctx.createScriptProcessor(4096, 1, 1);
     // 一拿到麥克風就開始收音（模型還在載入時先存在記憶體），開頭的字不會漏掉
     const pump = () => { if (!r.session) return; while (r.fed < r.chunks.length) r.session.feed(r.chunks[r.fed++]); };
     r.node.onaudioprocess = e => {
       if (r.stopped) return;
-      const samples = new Float32Array(e.inputBuffer.getChannelData(0));
+      const samples = down(e.inputBuffer.getChannelData(0));
       r.chunks.push(samples); pump();
       let power = 0; for (const x of samples) power += x * x;
-      const rms = Math.sqrt(power / samples.length), now = performance.now();
-      r.floor = rms < r.floor ? rms : r.floor * 1.01 + 0.00002;           // 背景噪音底線隨環境調整
-      if (rms > Math.max(0.008, Math.min(r.floor * 3, 0.05))) { r.heard++; r.lastSound = now; }
+      const rms = Math.sqrt(power / Math.max(1, samples.length)), now = performance.now();
+      r.peak = Math.max(r.peak, rms);
+      // 背景噪音底線：只在安靜時慢慢跟上，說話時不會把門檻越拉越高
+      r.floor = rms < r.floor ? rms : Math.min(r.floor * 1.002 + 0.000005, 0.02);
+      if (rms > Math.max(0.004, r.floor * 2.5)) { r.heard++; r.lastSound = now; }
+      showLevel(rms);
+      if (!r.warned && now - r.started > 3000 && r.peak < 0.002) { r.warned = true; $('live').textContent = '麥克風好像沒有收到聲音：請確認 Windows「設定 → 系統 → 音效 → 輸入」選對麥克風，音量沒有被調到 0。'; }
       if (!handsFree) return;
       if (r.heard >= 2 && now - r.lastSound > END_SILENCE_MS) stopRec(false);
       else if (r.heard < 2 && now - r.started > NO_SPEECH_MS) { stopRec(true); $('live').textContent = '沒有聽到聲音，請靠近麥克風再試一次。'; }
@@ -455,10 +479,13 @@ async function startRec() {
   } catch (e) {
     if (stream) stream.getTracks().forEach(t => t.stop());
     resetMic();
-    add('her', e && e.name === 'NotAllowedError' ? '我沒有使用麥克風的權限，可以改用打字跟我說話喔。' : '語音辨識沒有辦法啟動，可以改用打字跟我說話喔。');
+    const why = { NotAllowedError: '我沒有使用麥克風的權限。請在 Windows「設定 → 隱私權與安全性 → 麥克風」允許桌面應用程式使用麥克風，再試一次。',
+      NotFoundError: '找不到麥克風耶，請確認麥克風有接好。', NotReadableError: '麥克風正被其他程式使用中（例如視訊會議），關掉那個程式後再試一次。',
+      OverconstrainedError: '這支麥克風不支援需要的設定，可以換一支麥克風試試看。' }[e && e.name];
+    add('her', why || '語音辨識沒有辦法啟動（' + (e && (e.name || e.message) || '未知原因') + '），可以改用打字跟我說話喔。');
   } finally { preparing = false; }
 }
-function resetMic() { const mic = $('mic'); mic.classList.remove('rec', 'busy'); mic.textContent = '🎙 按住說話'; }
+function resetMic() { const lv = $('level'); if (lv) lv.hidden = true; const mic = $('mic'); mic.classList.remove('rec', 'busy'); mic.textContent = '🎙 按住說話'; }
 async function recognizeLocal(r) {
   if (r.cloud) { const m = await ensureModel(); r.session = voskSession(m); r.fed = 0; }
   else await r.attach();
