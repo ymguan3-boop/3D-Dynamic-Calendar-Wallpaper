@@ -160,7 +160,7 @@ const ai = createPrincessAI({
     },
     async mode() {
       const st = await refreshStatus();
-      return { mode: st.mode, cloud: st.mode === 'personal' && st.cloudAllowed && st.cloudConfigured };
+      return { mode: st.mode, cloud: st.mode === 'personal' && st.cloudAllowed && st.cloudConfigured, cloudAllowed: !!st.cloudAllowed };
     },
     memory: (op, body) => op === 'stats' ? call('/ai/memory/stats') : call('/ai/memory/' + op, body || {}),
     async cloud(text, opts) { return (await call('/ai/cloud', { text, search: !!opts?.search, history: opts?.history || [] })).reply; }

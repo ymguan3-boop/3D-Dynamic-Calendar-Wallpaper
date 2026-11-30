@@ -296,15 +296,40 @@ export function createPrincess(THREE, gltfScene) {
     swimwear.add(trim);
   }
 
+  // 聖誕洋裝：紅絲絨配白色毛毛滾邊、綠腰帶與金鈴鐺，皇冠換成聖誕帽
+  const xmasPalette = {
+    dress: 0xb3202e, over: 0xc22a35, skirt: 0xd9474f, sash: 0x2f7a45, pinkR: 0xfaf6ee, lilacR: 0xf3ebe0,
+    puff: 0xc22a35, tulle: 0xfff4ee, tulleL: 0xffffff, gemP: 0xe8c35a
+  };
+  const fur = new THREE.MeshStandardMaterial({ color: 0xfffdf8, roughness: 1 });
+  const xmasParts = new THREE.Group(); J.skirt.add(xmasParts);
+  for (const [y, rad, tube] of [[-.27, .252, .02], [-.298, .236, .016]]) {
+    const t = new THREE.Mesh(new THREE.TorusGeometry(rad, tube, 10, 64), fur); t.rotation.x = Math.PI / 2; t.position.y = y; t.castShadow = true; xmasParts.add(t);
+  }
+  const bells = new THREE.Group(); J.bow.add(bells);
+  const bellM = new THREE.MeshStandardMaterial({ color: 0xf0c75a, metalness: .6, roughness: .3 });
+  for (const x of [-.014, .014]) oval(bells, bellM, [x, -.022, .012], [.011, .012, .011]);
+  const hat = new THREE.Group(); J.crown.add(hat);
+  const hatRed = new THREE.MeshStandardMaterial({ color: 0xc8202e, roughness: .85 });
+  const hatBase = new THREE.Mesh(new THREE.CylinderGeometry(.07, .118, .1, 24), hatRed); hatBase.position.y = .045; hat.add(hatBase);
+  const tip = new THREE.Group(); tip.position.set(0, .095, 0); tip.rotation.set(-.55, 0, .35); hat.add(tip);
+  const tipCone = new THREE.Mesh(new THREE.ConeGeometry(.07, .17, 20), hatRed); tipCone.position.y = .08; tip.add(tipCone);
+  oval(tip, fur, [0, .17, 0], [.03, .03, .03]);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(.118, .026, 10, 36), fur); band.rotation.x = Math.PI / 2; band.position.y = -.002; hat.add(band);
+  hat.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  const crownParts = J.crown.children.filter(o => o !== hat);
   const dressDetails = Object.entries(J).filter(([name]) =>
     /^(collar|stomacher|lace_eye_|lacing_|brooch|puff_|cuff_|shoe_|sock_)/.test(name));
   function setOutfit(outfit) {
     const isSwim = outfit === 'swim';
-    const isGarden = outfit === 'garden';
+    const isGarden = outfit === 'garden', isXmas = outfit === 'xmas';
     for (const [material, color] of fabricColors) {
       material.color.copy(color);
       if (isGarden) material.color.setHex(dressPalette[material.name]);
+      if (isXmas && Object.hasOwn(xmasPalette, material.name)) material.color.setHex(xmasPalette[material.name]);
     }
+    xmasParts.visible = bells.visible = hat.visible = isXmas;
+    for (const part of crownParts) part.visible = !isXmas;
     J.bodice.material = isSwim ? swimFabric : originalBodiceMaterial;
     J.skirt.visible = J.sash.visible = J.bow.visible = !isSwim;
     for (const [,object] of dressDetails) object.visible = !isSwim;
@@ -346,9 +371,13 @@ export function createPrincess(THREE, gltfScene) {
   can.visible = false;
   can.traverse(o => { if (o.isMesh) o.castShadow = true; });
   J.hand_R.add(can);
-  const phone = new THREE.Mesh(new THREE.BoxGeometry(.038,.075,.011), new THREE.MeshStandardMaterial({color:0xb46076}));
-  const screen = new THREE.Mesh(new THREE.BoxGeometry(.031,.058,.002),new THREE.MeshStandardMaterial({color:0x423448}));
-  screen.position.z=.006; phone.add(screen); phone.visible=false; J.hand_R.add(phone);
+  // 手機：桌布上只有幾十像素高，所以做大一點、用和洋裝對比的白色外殼，螢幕微微發亮
+  const phone = new THREE.Mesh(new THREE.BoxGeometry(.05,.098,.014), new THREE.MeshStandardMaterial({color:0xfbf7ef, emissive:0x3a3630, roughness:.45}));
+  const screen = new THREE.Mesh(new THREE.BoxGeometry(.042,.08,.002),new THREE.MeshStandardMaterial({color:0x9fdcff, emissive:0x5fb8ff, emissiveIntensity:.9}));
+  screen.position.z=.008; phone.add(screen);
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(.006,.006,.003,12), new THREE.MeshStandardMaterial({color:0x2a2a30}));
+  lens.rotation.x = Math.PI / 2; lens.position.set(-.012,.034,-.008); phone.add(lens);
+  phone.visible=false; J.hand_R.add(phone);
   // 捏住把手的點：每格畫面取大拇指、食指、中指末節的中點（右手局部座標）
   const PINCH = new THREE.Vector3(), _pv = new THREE.Vector3(), _hm = new THREE.Matrix4();
   function pinchPoint() {
@@ -393,6 +422,9 @@ export function createPrincess(THREE, gltfScene) {
   }
   // 澆水器的世界方向：壺嘴朝角色正前方，澆水時往前傾
   const _qHand = new THREE.Quaternion(), _qWant = new THREE.Quaternion(), _qTilt = new THREE.Quaternion();
+  // 手機相對身體的方向：螢幕（+z）轉向臉（+x），上緣微微靠向耳朵
+  const _qPhone = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -.2).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2));
+  const _vPhone = new THREE.Vector3();
 
   const st = { expr: 'idle', exprT: 0, blinkT: 2, blinking: 0, randT: 5, poseW: {} };
   function express(name, sec = 1.8) { if (EXPRESSIONS.includes(name)) { st.expr = name; st.exprT = sec; } }
@@ -447,8 +479,8 @@ export function createPrincess(THREE, gltfScene) {
     const L = { uz: .34, ux: -.1, fz: .06, fx: -.6 }, R = { uz: -.34, ux: -.1, fz: -.06, fx: -.6 };
     phone.visible = p === 'phone';
     if (phone.visible) {
-      R.uz=-.86; R.ux=-.62; R.fx=-2.24; R.fz=.42;
-      phone.rotation.z = .22;
+      // 手機貼在右耳旁：手肘在肩膀高度以下、往前；手在耳朵旁邊（以骨架位置量測調整）
+      R.uz=-1.0; R.ux=-2.2; R.fx=-2.2; R.fz=.3;
     }
     if (p === 'wave') { L.uz = 2.45 + Math.sin(t * 11) * .3; L.ux = -.2; L.fz = .45 + Math.sin(t * 11 + 1) * .35; L.fx = 0; }
     if (p === 'reach') { L.uz = 2.75; L.ux = -.35; L.fz = .1; R.uz = -.6; R.ux = -.4; }
@@ -471,7 +503,14 @@ export function createPrincess(THREE, gltfScene) {
     const gL = { wave: 'open', reach: 'open', cheer: 'fist' }[p] || 'relax';
     const gR = { phone:'pinch', pet: 'open', reach: 'open', water: 'pinch', thumb: 'thumb', cheer: 'fist' }[p] || 'relax';
     applyHand('L', HAND[gL], hk); applyHand('R', HAND[gR], hk);
-    if (phone.visible) phone.position.copy(pinchPoint());
+    // 手機直立貼在右臉頰，螢幕朝向臉（不跟著手腕轉），上緣到耳朵
+    if (phone.visible) {
+      J.hand_R.getWorldQuaternion(_qHand); root.getWorldQuaternion(_qWant);
+      _qHand.invert().multiply(_qWant);                       // 身體座標 → 手的座標
+      phone.quaternion.copy(_qHand).multiply(_qPhone);
+      // 往上、往外、往前一點，讓手機露在頭髮外面、貼在臉頰前側
+      phone.position.copy(pinchPoint()).add(_vPhone.set(-.035, .022, .07).applyQuaternion(_qHand));
+    }
     // 澆水器：把手頂端放在捏住的點，壺嘴朝角色正前方，澆水時一前一後地傾斜
     can.visible = p === 'water';
     if (can.visible) {

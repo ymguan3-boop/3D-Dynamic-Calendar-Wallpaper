@@ -130,9 +130,10 @@
 [hidden]{display:none!important} #home{display:grid;grid-template-columns:repeat(2,1fr);gap:12px} #home button{padding:16px 6px;font:inherit;font-weight:bold;color:#70422c;border:1px solid #cba87c;border-radius:14px;background:#fff8e9;box-shadow:0 3px #dbc4a0;cursor:pointer} #home button:hover{background:#f8ecd3} #home button::before{content:"";display:block;height:72px;background:var(--entry-art) center/contain no-repeat;margin-bottom:6px} #backHome{margin-bottom:10px}.key-tools{display:grid;gap:7px;margin:12px 0}.key-tools a{color:#70422c}
 .outfit-picker{min-width:0;margin:12px 0 8px;padding:0;border:0}
 .outfit-picker legend{padding:0 0 6px;font-weight:700}
-.outfit-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.outfit-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .outfit-options button{display:grid;justify-items:center;align-content:center;gap:5px;min-height:95px;padding:7px 3px;background:#fff9ee;color:var(--ink);border:1px solid #cba87c;border-radius:10px;box-shadow:0 2px #e4cba5;font:inherit;font-size:12px;cursor:pointer}
 .outfit-options button::before{content:"";width:100%;height:54px;background:var(--outfit-art) center/contain no-repeat}
+#planetPick button::before{background:var(--planet-art) center/contain no-repeat}
 .outfit-options button:hover{background:#f8ecd2}
 .outfit-options button[aria-pressed="true"]{background:#edf0dc;border-color:#789368;box-shadow:inset 0 0 0 1px #789368,0 2px #a3b091;font-weight:700}
 </style>
@@ -205,6 +206,16 @@
 
   <section class="card" id="residentsCard" hidden>
     <div class="ttl" data-art="fox">星球居民</div>
+    <fieldset class="outfit-picker" id="planetPick">
+      <legend>星球造型</legend>
+      <div class="outfit-options">
+        <button type="button" data-planet="classic" aria-pressed="true"><span>小小星球</span></button>
+        <button type="button" data-planet="fairy" aria-pressed="false"><span>童話星球</span></button>
+        <button type="button" data-planet="hawaii" aria-pressed="false"><span>夏威夷群島</span></button>
+        <button type="button" data-planet="xmas" aria-pressed="false"><span>聖誕群島</span></button>
+      </div>
+    </fieldset>
+    <div class="note" id="planetNote">每個星球有自己的居民；換星球時，原本的居民會留在原本的星球上。</div>
     <div class="grid">
       <button class="tile" data-add="fox"><span>狐狸</span></button>
       <button class="tile" data-add="sheep"><span>綿羊</span></button>
@@ -212,6 +223,18 @@
       <button class="tile" data-add="bird"><span>小鳥</span></button>
       <button class="tile" data-add="butterfly"><span>蝴蝶</span></button>
       <button class="tile" data-add="rabbit"><span>兔子</span></button>
+      <button class="tile" data-add="unicorn" data-planet-only="fairy" hidden><span>獨角獸</span></button>
+      <button class="tile" data-add="frog" data-planet-only="fairy" hidden><span>青蛙</span></button>
+      <button class="tile" data-add="swan" data-planet-only="fairy" hidden><span>天鵝</span></button>
+      <button class="tile" data-add="dragon" data-planet-only="fairy" hidden><span>小龍</span></button>
+      <button class="tile" data-add="turtle" data-planet-only="hawaii" hidden><span>海龜</span></button>
+      <button class="tile" data-add="crab" data-planet-only="hawaii" hidden><span>螃蟹</span></button>
+      <button class="tile" data-add="dolphin" data-planet-only="hawaii" hidden><span>海豚</span></button>
+      <button class="tile" data-add="parrot" data-planet-only="hawaii" hidden><span>鸚鵡</span></button>
+      <button class="tile" data-add="elf" data-planet-only="xmas" hidden><span>小精靈</span></button>
+      <button class="tile" data-add="reindeer" data-planet-only="xmas" hidden><span>麋鹿</span></button>
+      <button class="tile" data-add="husky" data-planet-only="xmas" hidden><span>哈士奇</span></button>
+      <button class="tile" data-add="penguin" data-planet-only="xmas" hidden><span>企鵝</span></button>
     </div>
     <div class="row">
       <button class="story-action" data-cmd="shower" data-story-action="meteor">流星雨</button>
@@ -224,6 +247,7 @@
         <button type="button" data-outfit="classic" aria-pressed="true"><span>經典紫洋裝</span></button>
         <button type="button" data-outfit="garden" aria-pressed="false"><span>綠洋裝・高馬尾</span></button>
         <button type="button" data-outfit="swim" aria-pressed="false"><span>童話泳裝</span></button>
+        <button type="button" data-outfit="xmas" aria-pressed="false"><span>聖誕洋裝</span></button>
       </div>
     </fieldset>
     <label class="slider">自轉速度 <input id="spd" type="range" min="0" max="100" value="35"></label>
@@ -343,7 +367,22 @@
       if (msg) toast(msg);
     }
   }
-  const names = { fox: '狐狸', sheep: '綿羊', snake: '小蛇', bird: '小鳥', butterfly: '蝴蝶', rabbit: '兔子' };
+  const names = { fox: '狐狸', sheep: '綿羊', snake: '小蛇', bird: '小鳥', butterfly: '蝴蝶', rabbit: '兔子',
+    unicorn: '獨角獸', frog: '青蛙', swan: '天鵝', dragon: '小龍', turtle: '海龜', crab: '螃蟹', dolphin: '海豚', parrot: '鸚鵡', elf: '小精靈', reindeer: '麋鹿', husky: '哈士奇', penguin: '企鵝' };
+  /* ---------- 星球造型：童話星球、夏威夷群島、聖誕群島各有特有的居民 ---------- */
+  const planetNames = { classic: '小小星球', fairy: '童話星球', hawaii: '夏威夷群島', xmas: '聖誕群島' };
+  const planetButtons = [...document.querySelectorAll('[data-planet]')];
+  let requestedPlanet = null;
+  function showPlanet(value) {
+    planetButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.planet === value)));
+    document.querySelectorAll('[data-planet-only]').forEach(b => { b.hidden = b.dataset.planetOnly !== value; });
+  }
+  planetButtons.forEach(b => b.onclick = () => {
+    if (b.getAttribute('aria-pressed') === 'true') return;
+    requestedPlanet = { v: b.dataset.planet, at: Date.now() };
+    showPlanet(b.dataset.planet);
+    send({ a: 'theme', v: b.dataset.planet }, '小公主搬到了' + planetNames[b.dataset.planet]);
+  });
   document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => send({ a: 'add', t: b.dataset.add }, '新增了一隻' + names[b.dataset.add]));
   document.querySelectorAll('[data-cmd]').forEach(b => b.onclick = () => {
     if (b.dataset.cmd === 'clear' && !confirm('要移除星球上所有的居民嗎？')) return;
@@ -375,6 +414,9 @@
   $('met').onchange = () => send({ a: 'met', v: +$('met').value });
   function refresh() {
     if (!requestedOutfit) showOutfit(read(STATE_KEY, null)?.outfit || 'classic');
+    const planetNow = read(STATE_KEY, null)?.theme || 'classic';
+    if (requestedPlanet && (planetNow === requestedPlanet.v || Date.now() - requestedPlanet.at > 8000)) requestedPlanet = null;
+    if (!requestedPlanet) showPlanet(planetNow);
     outfitEl.disabled = HAS_SERVER && (!managerAlive || !!requestedOutfit);
     const b = read(BEAT_KEY, null);
     const alive = HAS_SERVER ? managerAlive : b && Date.now() - b.t < 4000;
@@ -588,6 +630,7 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
     if (!r.items?.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = '還沒有記憶'; box.append(e); }
     else r.items.forEach(it => box.append(memRow(it)));
     memStats();
+  }
   /* ---------- 關閉桌布／解除安裝（各確認兩次） ---------- */
   $('hostStop').onclick = async () => {
     if (!confirm('要關閉小公主桌布，換回原本的 Windows 桌布嗎？')) return;
@@ -601,7 +644,6 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
     const r = await aiPost('/ai/host/uninstall', { confirm: 'uninstall' }).catch(() => null);
     toast(r && r.ok ? '正在開啟解除安裝程式…' : '沒有辦法開啟解除安裝程式，可從開始功能表的「解除安裝星球桌布」執行');
   };
-  }
   $('memList').onclick = showMem; $('memSearch').onclick = showMem;
   $('memCompact').onclick = async () => { const r = await (await aiPost('/ai/memory/compact')).json(); toast(`整理完成：${mb(r.before)} → ${mb(r.after)}`); memStats(); };
   $('memExport').onclick = async () => {

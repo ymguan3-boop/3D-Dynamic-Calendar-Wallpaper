@@ -38,7 +38,8 @@ export function cleanReply(text) {
     .replace(/[*#|>_~\x60]+/g, '').replace(/\p{Extended_Pictographic}/gu, '')
     .replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/\s*\n+\s*/g, ' ').trim().slice(0, 600);
 }
-const SPECIES = { fox: '狐狸', sheep: '綿羊', rabbit: '兔子', snake: '小蛇', bird: '小鳥', butterfly: '蝴蝶' };
+const SPECIES = { fox: '狐狸', sheep: '綿羊', rabbit: '兔子', snake: '小蛇', bird: '小鳥', butterfly: '蝴蝶',
+  unicorn: '獨角獸', frog: '青蛙', swan: '天鵝', dragon: '小龍', turtle: '海龜', crab: '螃蟹', dolphin: '海豚', parrot: '鸚鵡', elf: '小精靈', reindeer: '麋鹿', husky: '哈士奇', penguin: '企鵝' };
 
 function newRequestId() {
   const b = new Uint8Array(12);
@@ -249,6 +250,15 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
 
   // 雲端聊天的上下文：只放「聊天」的來回，行事曆內容永遠不放進來；閒置 10 分鐘就丟掉
   let chat = [], chatAt = 0, lastSearch = false;
+  // 本機模式聊天時，提醒可以開啟 Groq（同一段時間只提醒一次，免得每句都講）
+  let groqHintAt = -Infinity;
+  const canSuggestGroq = m => !!m && m.mode !== 'personal' && m.cloudAllowed !== false;
+  function groqHint(m) {
+    if (!canSuggestGroq(m)) return '';
+    const t = now().getTime(); if (t - groqHintAt < 10 * 60000) return '';
+    groqHintAt = t;
+    return '想跟我多聊一點的話，到管理視窗的「對話」開啟 Groq AI，我就能陪你聊各種話題喔！';
+  }
   const forgetChat = () => { chat = []; lastSearch = false; };
   const CLOUD_ERROR = {
     rate_limited: '我問得太快了，Groq 要我休息一下，大概一分鐘後再問我一次好嗎？',
@@ -288,8 +298,9 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
       if (fresh) ask = null;
       else { const r = await continueAsk(text, p); if (r) return r; }
     }
+    let m = null;
     if (goesToCloud(p, text)) {
-      const m = await currentMode();
+      m = await currentMode();
       if (m.mode === 'personal' && m.cloud && api.cloud) {
         const r = await cloudReply(text);
         if (!r.failed) return r;
@@ -319,9 +330,9 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
       case 'unmute': muted = false; return R('我又可以說話囉！', 'happy', { muted: false });
       case 'dnd_on': dnd = true; return R('好，我不會主動打擾你，有事再叫我。', 'shy', { dnd: true });
       case 'dnd_off': dnd = false; return R('勿擾已經關掉了，我會偶爾跟你打招呼喔。', 'happy', { dnd: false });
-      case 'feeling': return R(pick(['我今天很好！看到你來就更開心了。辛苦了，要不要喝口水休息一下？', '累了就休息一下吧，星球上的玫瑰也在陪你喔。'], random), 'shy');
-      case 'story': return R(pick(STORIES.slice(0, STORY_UNLOCK[familiarity]), random), 'star', { gesture: 'stars' });
-      case 'praise': return R(pick(['被你這樣說，我會害羞啦……', '嘿嘿，謝謝你！'], random), 'shy');
+      case 'feeling': return R(pick(['我今天很好！看到你來就更開心了。辛苦了，要不要喝口水休息一下？', '累了就休息一下吧，星球上的玫瑰也在陪你喔。'], random) + groqHint(m), 'shy');
+      case 'story': return R(pick(STORIES.slice(0, STORY_UNLOCK[familiarity]), random) + groqHint(m), 'star', { gesture: 'stars' });
+      case 'praise': return R(pick(['被你這樣說，我會害羞啦……', '嘿嘿，謝謝你！'], random) + groqHint(m), 'shy');
       case 'outside_info': return R('我現在是離線模式，看不到天氣和新聞耶。到管理視窗的「對話」開啟 Groq AI，我就可以幫你上網查囉！行程的事現在就能幫你看喔。', 'sad');
     }
     const g = await generative(text);
@@ -331,6 +342,10 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
         const hit = (await api.memory('recall', { q: text, k: 1 })).items?.[0];
         if (hit && hit.score >= 0.6) return R(`我記得你說過：「${hit.text}」。`, 'shy', { source: 'L1', memory: true });
       } catch { /* 記憶沒開也沒關係 */ }
+    }
+    if (canSuggestGroq(m)) {
+      groqHintAt = now().getTime();
+      return R('這個我在本機模式還回答不了耶……到管理視窗的「對話」開啟 Groq AI，我就能陪你聊各種話題，也能上網查天氣和新聞喔！行程和星球居民的事，現在就可以問我。', 'wow');
     }
     return R(`欸，我還聽不太懂這句話耶……${pick(['可以問我行程，或是星球上有哪些居民喔。', '要不要試試看「明天有什麼行程」？'], random)}`, 'wow');
   }
