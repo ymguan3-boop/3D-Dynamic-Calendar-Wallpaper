@@ -6,7 +6,8 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const root = __dirname;
-const LIMIT = 120000000;   // 原指令書為 100,000,000 bytes；加入可愛聲線後，使用者於 2026-11-27 同意放寬為 120,000,000 bytes
+const LIMIT = 100000000;   // v4.4 Lite 指令書：完整 AI Lite ZIP 硬上限 100,000,000 bytes（60 MB 為最佳化目標）
+const TARGET = 60000000;
 
 const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 const sha = buf => crypto.createHash('sha256').update(buf).digest('hex');
@@ -29,7 +30,7 @@ const AI_FILES = [
   { file: 'ai/lib/opencc-cn2t.js', from: 'ai/lib/opencc-cn2t.js' },
   ...['tts-worker.js', 'tts-frontend.js', 'pinyin-pro.mjs', 'ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']
     .map(f => ({ file: 'ai/lib/' + f, from: 'ai/lib/' + f })),
-  { file: 'ai/models/primetts_v2_xinran_fp16.onnx', from: 'ai/models/primetts_v2_xinran_fp16.onnx',
+  { file: 'ai/models/primetts_v2_xinran_int8w.onnx', from: 'ai/models/primetts_v2_xinran_int8w.onnx',
     missing: '找不到聲音模型，請先執行 node tools/fetch-ai-model.cjs' },
   { file: 'ai/models/vosk-model-small-cn-0.22.tar.gz', from: 'ai/models/vosk-model-small-cn-0.22.tar.gz',
     missing: '找不到語音模型，請先執行 node tools/fetch-ai-model.cjs' },
@@ -40,8 +41,8 @@ const SBOM = [
     note: '內含 Vosk / Kaldi（Apache-2.0）與 OpenFST（Apache-2.0）的 WebAssembly 版本，以及 uuid（MIT）', ai: true },
   { name: 'vosk-model-small-cn-0.22', version: '0.22', license: 'Apache-2.0', files: ['ai/models/vosk-model-small-cn-0.22.tar.gz'],
     url: 'https://alphacephei.com/vosk/models', note: '官方 zip（SHA-256 3af8b0e7…14ba）重新打包為 tar.gz，內容未修改', ai: true },
-  { name: 'primetts-v2-xinran', version: '7c47a461', license: 'Apache-2.0', files: ['ai/models/primetts_v2_xinran_fp16.onnx'],
-    url: 'https://huggingface.co/Luigi/PrimeTTS', note: '小公主可愛聲的聲音模型（AI 合成語音），檔案未修改', ai: true, data: true },
+  { name: 'primetts-v2-xinran', version: '7c47a461', license: 'Apache-2.0', files: ['ai/models/primetts_v2_xinran_int8w.onnx'],
+    url: 'https://huggingface.co/Luigi/PrimeTTS', note: '小公主可愛聲的聲音模型（AI 合成語音）；由官方 fp16 檔以 tools/quantize-tts.py 把卷積權重量化成 int8（運算仍為 fp16）', ai: true, data: true },
   { name: 'onnxruntime-web', version: '1.31.1', license: 'MIT', files: ['ai/lib/ort.wasm.min.mjs', 'ai/lib/ort-wasm-simd-threaded.mjs', 'ai/lib/ort-wasm-simd-threaded.wasm'],
     url: 'https://github.com/microsoft/onnxruntime', note: '在瀏覽器內執行聲音模型（WebAssembly）', ai: true },
   { name: 'pinyin-pro', version: '3.29.5', license: 'MIT', files: ['ai/lib/pinyin-pro.mjs'], url: 'https://github.com/zh-lx/pinyin-pro',
@@ -164,6 +165,7 @@ for (const [name, withAi] of [['星球桌布-安裝包', false], ['小公主AI-L
   const bytes = zip(dir, zfile);
   results.push({ name: name + '.zip', bytes, unpacked: dirSize(dir), sha256: sha(fs.readFileSync(zfile)) });
   if (withAi && bytes > LIMIT) throw new Error(`AI Lite ZIP is ${bytes} bytes, over the ${LIMIT} byte limit`);
+  if (withAi && bytes > TARGET) console.warn(`注意：AI Lite ZIP ${bytes} bytes，超過 60 MB 最佳化目標（硬上限 100,000,000 bytes 以內）`);
 }
 fs.writeFileSync(path.join(download, 'SHA256SUMS.txt'), results.map(r => `${r.sha256} *${r.name}`).join('\r\n') + '\r\n');
 fs.writeFileSync(path.join(download, 'SIZES.txt'), results.map(r => `${r.name}\tZIP ${r.bytes} bytes\t解壓後 ${r.unpacked} bytes`).join('\r\n') + '\r\n');

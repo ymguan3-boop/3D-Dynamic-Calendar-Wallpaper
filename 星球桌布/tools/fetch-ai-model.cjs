@@ -15,14 +15,21 @@ const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 // 小公主可愛聲的聲音模型（Apache-2.0），固定版本並驗證 SHA-256
 const TTS = { file: 'primetts_v2_xinran_fp16.onnx', sha256: 'c1a74c44a8a0ac61d0d3dfb5e2df1943cfb9eb7dbbc03dec0637577383bd1efc',
   url: 'https://huggingface.co/Luigi/PrimeTTS/resolve/7c47a46121d7006b2fc3cf7c49349fe5a86a9c5d/v2_mbistft_16k/primetts_v2_xinran_fp16.onnx' };
+// 安裝包使用 int8 權重版（tools/quantize-tts.py 由上面的官方 fp16 檔產生，結果可重現）
+const TTS_INT8 = { file: 'primetts_v2_xinran_int8w.onnx', sha256: '03f7a12e8490f10c54323334ad09162001d7478c46556f213e1a334902c99c47' };
 async function fetchVoice() {
+  const q = path.join(outDir, TTS_INT8.file);
+  if (fs.existsSync(q)) {
+    if (sha(fs.readFileSync(q)) !== TTS_INT8.sha256) throw new Error('SHA-256 mismatch for ' + TTS_INT8.file + '，請重新執行 tools/quantize-tts.py');
+    return console.log(q, '已存在，SHA-256 相符');
+  }
   const file = path.join(outDir, TTS.file);
-  if (fs.existsSync(file) && sha(fs.readFileSync(file)) === TTS.sha256) return console.log(file, '已存在，SHA-256 相符');
+  if (fs.existsSync(file) && sha(fs.readFileSync(file)) === TTS.sha256) return console.log(file, '已存在，SHA-256 相符；請執行 python -I tools/quantize-tts.py <onnx 套件路徑>', file, q);
   fs.mkdirSync(outDir, { recursive: true });
   console.log('downloading', TTS.url);
   await download(TTS.url, file);
   if (sha(fs.readFileSync(file)) !== TTS.sha256) { fs.rmSync(file); throw new Error('SHA-256 mismatch for ' + TTS.file); }
-  console.log(file, fs.statSync(file).size, 'bytes');
+  console.log(file, fs.statSync(file).size, 'bytes；請執行 python -I tools/quantize-tts.py <onnx 套件路徑>', file, q);
 }
 
 function download(url, file) {

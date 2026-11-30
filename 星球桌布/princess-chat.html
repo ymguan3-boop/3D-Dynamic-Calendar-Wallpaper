@@ -152,7 +152,7 @@ const ai = createPrincessAI({
 
 /* ---------- 語音播放與對話操作各自進行 ---------- */
 // 預設是「小公主可愛聲」：本機 AI 合成（PrimeTTS，WASM），在工作執行緒裡合成；另可選 Windows 本機聲線或線上自然女聲。
-const TTS_MODEL_URL = location.origin + '/ai/models/primetts_v2_xinran_fp16.onnx';
+const TTS_MODEL_URL = location.origin + '/ai/models/primetts_v2_xinran_int8w.onnx';
 const TTS_IDLE_MS = 5 * 60e3;
 let voice = null, speakSeq = Date.now() % 100000, utterance = null;
 let worker = null, workerSeq = 0, workerIdle = 0, cuteBroken = false, audioCtx = null, playing = null;
