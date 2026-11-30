@@ -1,0 +1,23 @@
+// T02 第四組保留測試集：在修正「週末有安排嗎」「哈囉」兩條規則之前寫好，沒有用來調整任何規則。
+export const HOLDOUT4 = [
+  ['把下禮拜一的牙醫改到週三下午', 'calendar_update'],
+  ['請把明天的讀書會延到後天晚上八點', 'calendar_update'],
+  ['後天下午兩點去郵局寄包裹', 'calendar_add'],
+  ['提醒我週五晚上幫媽媽買蛋糕', 'calendar_add'],
+  ['十二月二十四號晚上七點聖誕聚會', 'calendar_add'],
+  ['下週三上午十點跟主管開會', 'calendar_add'],
+  ['禮拜天有什麼安排', 'calendar_query'],
+  ['明天早上有行程嗎', 'calendar_query'],
+  ['這個禮拜還有哪些事', 'calendar_query'],
+  ['取消禮拜四的牙醫', 'calendar_delete'],
+  ['把聖誕聚會刪掉', 'calendar_delete'],
+  ['現在幾點了', 'time_now'],
+  ['今天是幾月幾號', 'date_today'],
+  ['嗨小公主', 'greet'],
+  ['你是誰呀', 'self_intro'],
+  ['星球上有小鳥嗎', 'residents'],
+  ['跟我說個故事', 'story'],
+  ['我今天有點難過', 'feeling'],
+  ['謝謝你喔', 'thanks'],
+  ['晚安掰掰', 'bye'],
+];
