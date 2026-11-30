@@ -57,8 +57,9 @@ try {
       # 200 copies of the same greeting written past the de-duplication check (as an old file might contain)
       $same = New-Object 'System.Collections.Generic.List[string]'; for ($i = 0; $i -lt 200; $i++) { $same.Add('早安呀今天也要加油喔') }
       [void][PlanetMemory]::AddBatch($same, 'B', 2); $dupDone = $true
-      $mt = [PlanetMemory]::Maintain($false)
-      Check 'dedupe_at_5MB' ($mt['deduped'] -ge 199) ("deduped=" + $mt['deduped'] + (" at {0:N1} MB" -f ($mt['before'] / 1MB)))
+      # 寫入後超過 5 MB 會自動整理：200 則相同內容應合併成 1 則，次數累計 200
+      $same1 = @([PlanetMemory]::List($null, 'B', 0, 100000)['items'] | Where-Object { $_['text'] -eq '早安呀今天也要加油喔' })
+      Check 'dedupe_at_5MB' ($same1.Count -eq 1 -and $same1[0]['count'] -ge 200) ("copies=" + $same1.Count + " count=" + $same1[0]['count'] + (" at {0:N1} MB" -f ([PlanetMemory]::DiskBytes() / 1MB)))
     }
   }
   $s10 = Snap 'after crossing 10 MB'

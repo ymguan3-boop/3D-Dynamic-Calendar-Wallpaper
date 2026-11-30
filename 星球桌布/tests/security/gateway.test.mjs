@@ -131,10 +131,10 @@ test('輸入驗證：注入、控制字元、錯誤日期、錯誤動作、過�
     assert.equal((await req('POST', '/ai/transcribe', { headers: S(), body: { audio: 'UklGRg==' } })).status, 403);
   }
   // 雲端端點固定為 Groq，設定介面不能改
-  const before = (await req('GET', '/ai/status', { headers: S() })).text;
+  const statusBefore = (await req('GET', '/ai/status', { headers: S() })).text;
   await req('POST', '/ai/settings', { headers: S(), body: { cloudUrl: 'https://evil.example/v1', groqUrl: 'https://evil.example', endpoint: 'https://evil.example' } });
   assert.equal((await req('GET', '/ai/status', { headers: S() })).text.includes('evil.example'), false);
-  void before;
+  void statusBefore;
   assert.equal((await req('POST', '/ai/mode', { headers: S(), body: { mode: 'device' } })).status, 403);
   if ((await req('GET', '/ai/status', { headers: S() })).json.mode === 'official') assert.equal((await req('POST', '/ai/cloud', { headers: S(), body: { text: 'hi' } })).status, 403);
 });

@@ -1,0 +1,16 @@
+﻿{
+    "label":  "v4.4-idle-chat-closed",
+    "time":  "2026-11-30T09:07:37",
+    "seconds":  60,
+    "samples":  12,
+    "wallpaper_private_MB_avg":  920.8,
+    "wallpaper_private_MB_max":  1016,
+    "wallpaper_processes":  9,
+    "manager_private_MB_avg":  0,
+    "manager_private_MB_max":  0,
+    "manager_processes":  0,
+    "host_private_MB_avg":  131.2,
+    "host_private_MB_max":  131.2,
+    "host_processes":  1,
+    "total_private_MB_avg":  1052
+}

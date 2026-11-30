@@ -1,0 +1,4 @@
+{"date":"2026-11-30","set":"holdout4（120 段，題目在規則修正前提交，commit 181e07b）","engine":"Groq whisper-large-v3（由官方清單∩核准清單選出）+ local-intent.js","audio":"Windows 本機聲線合成，非真人錄音",
+"summary":{"clean":{"clips":60,"CER":5.88,"intentAccuracy":100.0},"noisy":{"clips":60,"CER":5.29,"intentAccuracy":98.33},"all":{"clips":120,"CER":5.59,"intentAccuracy":99.17}},
+"errors":["把聖誕聚會刪掉→刪調（1 段）"],
+"note":"第一次以每 4 秒一段送出時，第 83 段起被本機上限（每分鐘 10 次）擋下 38 段（stt.local_limit），證明上限有效；這 38 段改成每 7 秒一段補跑，全部成功。"}

@@ -10,7 +10,7 @@
 | 　└ 內含 OpenFST | — | Apache-2.0 | 解碼圖 | 同上 | https://www.openfst.org |
 | 　└ 內含 uuid | 9.0.0 | MIT | 辨識器識別碼 | 同上 | https://github.com/uuidjs/uuid |
 | vosk-model-small-cn-0.22 | 0.22 | Apache-2.0 | 中文語音模型 | `ai/models/vosk-model-small-cn-0.22.tar.gz` | https://alphacephei.com/vosk/models |
-| PrimeTTS v2（Xinran 聲線） | 版本 7c47a461 | Apache-2.0 | 小公主可愛聲（AI 合成語音） | `ai/models/primetts_v2_xinran_fp16.onnx` | https://huggingface.co/Luigi/PrimeTTS |
+| PrimeTTS v2（Xinran 聲線） | 版本 7c47a461 | Apache-2.0 | 小公主可愛聲（AI 合成語音） | `ai/models/primetts_v2_xinran_int8w.onnx` | https://huggingface.co/Luigi/PrimeTTS |
 | ONNX Runtime Web | 1.31.1 | MIT | 在瀏覽器執行聲音模型 | `ai/lib/ort*.mjs`、`ort-wasm-simd-threaded.wasm` | https://github.com/microsoft/onnxruntime |
 | pinyin-pro | 3.29.5 | MIT | 聲音模型的中文讀音查詢 | `ai/lib/pinyin-pro.mjs` | https://github.com/zh-lx/pinyin-pro |
 | opencc-js | 1.4.2 | MIT AND Apache-2.0 | 辨識結果轉臺灣繁體 | `ai/lib/opencc-cn2t.js` | https://github.com/nk2028/opencc-js |
@@ -25,6 +25,9 @@
   - 選用的 Edge 裝置端模型（Prompt API）由 Edge 提供。本程式不會觸發它下載。
   - 選用的雲端閘道（`ai/cloud-gateway/`）由使用者自行部署。
 
-- **聲音模型**：由 `tools/fetch-ai-model.cjs` 下載固定版本並驗證 SHA-256 `c1a74c44a8a0ac61d0d3dfb5e2df1943cfb9eb7dbbc03dec0637577383bd1efc`，檔案未修改。模型說明指出同系列的訓練語料由 AI 語音合成，輸出屬 AI 合成語音，對外使用時應標示。程式的聲線選單已標示「AI 合成」。
+- **聲音模型**：
+  - 由 `tools/fetch-ai-model.cjs` 下載官方 fp16 檔，並驗證 SHA-256 `c1a74c44a8a0ac61d0d3dfb5e2df1943cfb9eb7dbbc03dec0637577383bd1efc`。
+  - 再用 `tools/quantize-tts.py` 把卷積權重量化成 int8，運算仍為 fp16。結果可重現，SHA-256 為 `03f7a12e8490f10c54323334ad09162001d7478c46556f213e1a334902c99c47`。
+  - 依 Apache-2.0 第 4(b) 條，修改內容記載於此。模型說明指出同系列的訓練語料由 AI 語音合成，輸出屬 AI 合成語音，對外使用時應標示。程式的聲線選單已標示「AI 合成」。
 
 本版調整 vosk-browser 內嵌 worker 的 Emscripten 函式命名及 Embind／Emval 呼叫器，以具名閉包取代動態產生程式碼，供本機內容安全政策下使用。

@@ -415,7 +415,11 @@ public static class PlanetAi {
       }
     }
     if (path == "/ai/log/clear") { ClearLogs(wallpaperLog); return AiResponse.Json(200, "{\"ok\":true}"); }
-    if (path.StartsWith("/ai/memory/", StringComparison.Ordinal)) return MemoryRoute(path, body);
+    if (path.StartsWith("/ai/memory/", StringComparison.Ordinal)) {
+      try { return MemoryRoute(path, body); }
+      catch (IOException) { return AiResponse.Json(503, Err(503, "write_failed")); }   // last valid file kept
+      catch (UnauthorizedAccessException) { return AiResponse.Json(503, Err(503, "write_failed")); }
+    }
     if (path == "/ai/cloud") return Cloud(body);
     if (path == "/ai/transcribe") return Transcribe(body);
     return AiResponse.Json(404, Err(404, "not_found"));

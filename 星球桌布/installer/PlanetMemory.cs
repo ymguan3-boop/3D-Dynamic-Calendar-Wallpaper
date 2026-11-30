@@ -83,10 +83,24 @@ public static class PlanetMemory {
   static void Save(bool purgeBackup) {
     var d = new Dictionary<string, object>(); d["v"] = 1; d["items"] = items; d["fam"] = fam;
     string text = js.Serialize(d); lastRaw = Encoding.UTF8.GetByteCount(text);
-    File.WriteAllBytes(TempFile, Pack(text));                       // a failure here leaves the last valid file untouched
-    if (File.Exists(MainFile)) File.Replace(TempFile, MainFile, BackFile); else File.Move(TempFile, MainFile);
-    // after a delete the backup must not keep the removed text
-    if (purgeBackup) File.Copy(MainFile, BackFile, true);
+    byte[] packed = Pack(text);
+    // Antivirus or the search indexer may hold a fresh file for a moment: retry, and if it still fails
+    // go back to the last valid file on disk instead of keeping an in-memory state that was never saved.
+    for (int attempt = 1; ; attempt++) {
+      try {
+        File.WriteAllBytes(TempFile, packed);                       // a failure here leaves the last valid file untouched
+        if (File.Exists(MainFile)) File.Replace(TempFile, MainFile, BackFile); else File.Move(TempFile, MainFile);
+        // after a delete the backup must not keep the removed text
+        if (purgeBackup) File.Copy(MainFile, BackFile, true);
+        return;
+      } catch (IOException) {
+        if (attempt >= 5) { Log("memory.write_failed"); try { File.Delete(TempFile); } catch { } Load(); throw; }
+        System.Threading.Thread.Sleep(150 * attempt);
+      } catch (UnauthorizedAccessException) {
+        if (attempt >= 5) { Log("memory.write_failed"); try { File.Delete(TempFile); } catch { } Load(); throw; }
+        System.Threading.Thread.Sleep(150 * attempt);
+      }
+    }
   }
   public static long DiskBytes() {
     long n = 0; foreach (var f in new[] { MainFile, BackFile, TempFile }) if (File.Exists(f)) n += new FileInfo(f).Length;

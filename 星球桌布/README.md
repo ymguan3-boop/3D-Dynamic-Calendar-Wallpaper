@@ -10,7 +10,18 @@ Windows 的 3D 動態桌布。背景是宇宙和緩緩自轉、偶爾散發能�
 
 管理首頁有「對話」、「桌布顯示」、「星球居民」與「行事曆」四個入口。AI Lite 版可點擊桌布上的小公主或按 Ctrl+Alt+P 開啟語音對話，停頓後送出。第一次使用請允許麥克風。快捷鍵可在「對話」修改，Esc 取消錄音。
 
-預設使用本機模式。欲啟用 Groq AI，可在「對話」點選[申請免費 Groq API 金鑰](https://console.groq.com/keys)，將自己的金鑰填回同一頁後儲存，再選擇 Groq AI。金鑰以 Windows DPAPI 加密保存在目前使用者的 PlanetWallpaper/groq-key.dat。本機辨識語音及處理行事曆，只有需要雲端回答的文字送往 Groq。使用者另行選擇 Edge 線上自然女聲時，朗讀文字會送往 Microsoft。組織鎖定本機模式或明確停用雲端時優先遵守政策。
+預設使用本機模式。欲啟用 Groq AI，可在「對話」點選[申請免費 Groq API 金鑰](https://console.groq.com/keys)，將自己的金鑰填回同一頁後儲存，再選擇 Groq AI。金鑰以 Windows DPAPI 加密保存在目前使用者的 PlanetWallpaper/groq-key.dat。本機辨識語音及處理行事曆，只有需要雲端回答的文字送往 Groq（送出前會遮蔽身分證、電話、Email、金鑰等）。Edge 線上自然女聲只能在 Groq 模式選用，朗讀文字會送往 Microsoft。組織鎖定本機模式或明確停用雲端時優先遵守政策。
+
+**v4.4 新增**
+- **長期記憶**：
+  - 跟小公主說「記住我喜歡無糖綠茶」，她就會記下來。問「你記得我喜歡什麼嗎」她會回想；說「忘記綠茶這件事」並確認後，她就會刪除。
+  - 記憶只存在這台電腦，以 Windows DPAPI 加密，不會送到 Groq。
+  - 可在管理視窗的「對話」查看、修改、刪除、整理或加密匯出。上限 20 MB，超過 5／10／15 MB 時會自動去重、摘要與整理。
+- **陪伴**：
+  - 小公主說話時，桌布上的她會依實際音量張嘴。聆聽、思考時也會換表情。
+  - 23:00–07:00 不主動問候。
+  - 越常來聊天，她願意分享的星球故事越多（不會因為沒來而減少）。
+- **預設聲線「小公主可愛聲」**：本機 AI 合成語音，安裝包內附。
 
 ## 畫面內容
 - **小公主**（Blender 建模，見 `models/build_princess.py`）
@@ -40,7 +51,7 @@ Windows 的 3D 動態桌布。背景是宇宙和緩緩自轉、偶爾散發能�
 
 | 版本 | 內容 | 下載 |
 |---|---|---|
-| 小公主 AI Lite（約 53 MB） | 動態桌布、居民、換裝、行事曆，以及小公主文字與語音對話。內含離線中文語音模型。 | [下載 AI Lite 安裝包](download/小公主AI-Lite-安裝包.zip?raw=true) |
+| 小公主 AI Lite（約 80.5 MB） | 動態桌布、居民、換裝、行事曆，以及小公主文字與語音對話。內含離線中文語音模型。 | [下載 AI Lite 安裝包](download/小公主AI-Lite-安裝包.zip?raw=true) |
 | 星球桌布一般版（約 6 MB） | 動態桌布、居民、換裝、行事曆和 Excel 匯出。 | [下載一般版安裝包](download/星球桌布-安裝包.zip?raw=true) |
 
 1. 選擇上方的 ZIP。若 GitHub 開啟檔案頁，按 **Download raw file** 下載。
@@ -89,8 +100,13 @@ node tools/fetch-ai-model.cjs
 - `node --test tests/ai/`：日期解析（T03）、對話流程、雲端失敗時退回本機（T05）。
 - `node --test tests/security/gateway.test.mjs`：對執行中的本機服務做資安測試（T04）。
 - `tests/voice/`：T02 語音測試。先用 `make-audio.ps1` 以本機聲線合成音檔，再用 `add-noise.cjs` 加入噪音，最後以 `node serve.cjs` 開啟 `tests/voice/run-t02.html`。
-- `tests/perf/measure-ram.ps1`：記憶體量測。
+- `tests/perf/measure-ram.ps1`：記憶體量測；`tests/perf/soak.ps1`：8 小時穩定性。
+- `tests/memory/memory-test.ps1`：長期記憶（合成資料、真實 5／10／15／20 MB 門檻）。
+- `node --test tests/security/static.test.mjs`、`tests/security/redact-test.ps1`：靜態安全與送出前遮蔽。
+- `tests/build/compile-check.ps1`：檢查服務端 C# 能否編譯。
+- 交付文件：`docs/FEATURE-INVENTORY.md`、`docs/OPEN-SOURCE-EXTRACTION.md`、`docs/SUPPLY-CHAIN-SECURITY.md`、`MODEL-ALLOWLIST.json`、`TEST-REPORT.md`。
+- 聲音模型 int8 權重版：`python -I tools/quantize-tts.py <onnx 套件路徑> ai/models/primetts_v2_xinran_fp16.onnx ai/models/primetts_v2_xinran_int8w.onnx`。
 
 ## 第三方元件
-完整清單見 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) 和安裝包內的 `SBOM.json`。AI Lite 版另含 vosk-browser 0.0.8（Apache-2.0）、vosk-model-small-cn-0.22（Apache-2.0）和 opencc-js 1.4.2（MIT AND Apache-2.0）。
+完整清單見 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) 和安裝包內的 `SBOM.json`。AI Lite 版另含 vosk-browser 0.0.8（Apache-2.0）、vosk-model-small-cn-0.22（Apache-2.0）、opencc-js 1.4.2（MIT AND Apache-2.0）、PrimeTTS v2 Xinran（Apache-2.0，int8 權重版）、ONNX Runtime Web 1.31.1（MIT）和 pinyin-pro 3.29.5（MIT）。
 - [three.js](https://threejs.org/) r160，包含 `GLTFLoader.js`、`BufferGeometryUtils.js`（MIT License），授權見 [`vendor/LICENSE-three.js.txt`](vendor/LICENSE-three.js.txt)。

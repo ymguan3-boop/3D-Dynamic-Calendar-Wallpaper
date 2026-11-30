@@ -178,7 +178,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
   }
 
   /* ---------- 長期記憶（本機加密；不送雲端） ---------- */
-  const MEM_ERR = { memory_full: '我的記憶本已經滿了，請到管理視窗整理一下記憶，再請我記喔。', memory_disabled: '記憶功能目前關著喔，可以在管理視窗的「對話」打開。', bad_text: '這句話我記不下來耶，可以換個說法嗎？' };
+  const MEM_ERR = { write_failed: '記憶本剛剛存不進去，我先保留原本的內容，等一下再請我記一次好嗎？', memory_full: '我的記憶本已經滿了，請到管理視窗整理一下記憶，再請我記喔。', memory_disabled: '記憶功能目前關著喔，可以在管理視窗的「對話」打開。', bad_text: '這句話我記不下來耶，可以換個說法嗎？' };
   async function memoryAdd(text) {
     if (!api.memory) return R('我現在沒辦法記東西耶。', 'sad');
     try {
