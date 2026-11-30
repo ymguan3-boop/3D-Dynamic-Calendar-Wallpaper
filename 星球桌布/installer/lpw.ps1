@@ -37,6 +37,11 @@ public static class LPW {
   [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
   [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  public static void UseRealPixels() {
+    try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch (EntryPointNotFoundException) { }   // PER_MONITOR_AWARE_V2 (Windows 10 1703+)
+    SetProcessDPIAware();
+  }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string w);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string c, string w);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
@@ -529,7 +534,7 @@ $usings = @($lines | Where-Object { $_ -match '^using [A-Za-z0-9_.]+;\s*$' } | F
 $code = @($lines | Where-Object { $_ -notmatch '^using [A-Za-z0-9_.]+;\s*$' })
 Add-Type -TypeDefinition (($usings + $code) -join "`n") -ReferencedAssemblies System.Security, System.Web.Extensions
 
-[void][LPW]::SetProcessDPIAware()
+[LPW]::UseRealPixels()
 
 function Get-EdgePath {
   $c = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe")
@@ -733,7 +738,14 @@ $script:State = @{}
 function Open-Main {
   Stop-OurEdge $ProfileDir
   Start-Edge ($BaseUrl + "index.html?wallpaper&desktopInput=$([LPW]::InputToken)")
-  return (Wait-Edge $MainPrefix $false 30)
+  $h = Wait-Edge $MainPrefix $false 90
+  if (-not $h -or $h -eq [IntPtr]::Zero) {
+    Log 'wallpaper window not found in 90 s, starting Edge again'
+    Stop-OurEdge $ProfileDir
+    Start-Edge ($BaseUrl + "index.html?wallpaper&desktopInput=$([LPW]::InputToken)")
+    $h = Wait-Edge $MainPrefix $false 120
+  }
+  return $h
 }
 function Get-Mode($h) {
   $parts = [LPW]::Title($h).Split('|')
@@ -766,7 +778,7 @@ function Sync-Windows {
     $h = @([LPW]::FindEdge($title, $true))[0]
     if (-not $h) {
       Start-Edge ($BaseUrl + "index.html?wallpaper&mirror=$k&desktopInput=$([LPW]::InputToken)")
-      $h = Wait-Edge $title $true 20
+      $h = Wait-Edge $title $true 60
     }
     if ($h -and $h -ne [IntPtr]::Zero) {
       Start-Sleep -Milliseconds 600

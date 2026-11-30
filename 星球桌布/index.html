@@ -131,6 +131,14 @@
   // Lively 可能在頁面還沒準備好時就送來設定，先排隊，準備好後再處理
   window.__lpq = [];
   window.livelyPropertyListener = (n, v) => window.__lpq.push([n, v]);
+  // 安裝版靠視窗標題找到桌布視窗；先設好標題，不用等 3D 場景載入完（較慢的電腦可能要很久）
+  (() => {
+    const q = new URLSearchParams(location.search);
+    if (!q.has('wallpaper')) return;
+    let mode = 'primary';
+    try { const m = JSON.parse(localStorage.getItem('planet-wallpaper-display') || '"primary"'); if (['primary', 'secondary', 'all'].includes(m)) mode = m; } catch (e) { /* 預設主螢幕 */ }
+    document.title = q.get('mirror') ? 'PlanetWallpaper|mirror|' + q.get('mirror') : 'PlanetWallpaper|main|' + mode;
+  })();
 </script>
 <!-- 離線版建置時，three.js 原始碼會被嵌入下面這個區塊 -->
 <script type="text/plain" id="three-src">/*THREE_SRC*/</script>
@@ -2687,7 +2695,11 @@ function calTargetAt(point) {
 if (desktopToken) {
   const pointerUrl = '/desktop-pointer?window=' + encodeURIComponent(MIRROR || 'main');
   const managerButton = document.getElementById('toggle');
-  let lastClick, pointer = null;
+  let lastClick, pointer = null, localMoveAt = 0;
+  addEventListener('pointermove', e => {
+    localMoveAt = window.__localMoveAt = performance.now();
+    hoverCalTrigger(e.target && e.target.closest ? e.target.closest('.cal-trigger') : null);
+  });
   async function pollDesktopPointer() {
     try {
       const headers = { 'X-Desktop-Input': desktopToken };
@@ -2705,7 +2717,7 @@ if (desktopToken) {
       if (!response.ok) throw new Error('Desktop input unavailable');
       const { point, click, serial } = await response.json();
       pointer = point;
-      hoverCalTrigger(calTargetAt(point)?.closest('.cal-trigger') || null);
+      if (performance.now() - localMoveAt > 1500) hoverCalTrigger(calTargetAt(point)?.closest('.cal-trigger') || null);
       if (lastClick !== undefined && serial !== lastClick && click) {
         const target = calTargetAt(click);
         activateCalTarget(target);
@@ -2720,7 +2732,7 @@ if (desktopToken) {
   pollDesktopPointer();
 }
 addEventListener('click', e => {
-  if (!desktopToken || e.detail === 0) activateCalTarget(e.target);
+  if (!desktopToken || e.detail === 0 || performance.now() - (window.__localMoveAt || 0) < 1500) activateCalTarget(e.target);
 });
 addEventListener('resize', positionCalDetails);
 addEventListener('keydown', e => {

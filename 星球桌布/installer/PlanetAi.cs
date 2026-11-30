@@ -216,7 +216,7 @@ public static class PlanetAi {
   public static int TakeHostRequest() { return System.Threading.Interlocked.Exchange(ref hostRequested, 0); }
   static int chatRequested;
   public static bool TakeChatRequest() { return System.Threading.Interlocked.Exchange(ref chatRequested, 0) == 1; }
-  public static void RequestChat() { lock (sync) lastChatRequest = DateTime.UtcNow; System.Threading.Interlocked.Exchange(ref voiceRequested, 1); System.Threading.Interlocked.Exchange(ref chatRequested, 1); }
+  public static void RequestChat() { lock (sync) lastChatRequest = DateTime.UtcNow; System.Threading.Interlocked.Exchange(ref chatRequested, 1); }
 
   // ---------- calendar proposals ----------
   sealed class Proposal { public string RequestId, Op, EventJson, Id; public int Rev; public DateTime Expires; }
