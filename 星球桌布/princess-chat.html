@@ -77,6 +77,7 @@
   <div class="voice-note">
     <label for="voiceStyle">小公主聲線</label>
     <select id="voiceStyle">
+      <option value="cute">小公主可愛聲（本機・AI 合成）</option>
       <option value="local">輕柔女聲（本機）</option>
       <option value="natural">臺灣自然女聲（線上）</option>
     </select>
@@ -93,6 +94,8 @@
 
 <script type="module">
 import { createPrincessAI } from '/ai/lib/princess-ai.js';
+import { correctAsr } from '/ai/lib/local-intent.js';
+import { splitSentences } from '/ai/lib/tts-frontend.js';
 
 const SESSION = '__PLANET_SESSION__';
 const H = { 'X-Planet-Session': SESSION, 'Content-Type': 'application/json' };
@@ -105,7 +108,7 @@ const ERR = {
 async function call(path, body) {
   const r = await fetch(path, body === undefined ? { headers: H, cache: 'no-store' } : { method: 'POST', headers: H, body: JSON.stringify(body) });
   let j = {}; try { j = await r.json(); } catch { j = {}; }
-  if (!r.ok) throw new Error(ERR[j.error] || '本機服務沒有回應');
+  if (!r.ok) throw Object.assign(new Error(ERR[j.error] || '本機服務沒有回應'), { code: j.error });
   return j;
 }
 
@@ -143,55 +146,115 @@ const ai = createPrincessAI({
       const st = await refreshStatus();
       return { mode: st.mode, cloud: st.mode === 'personal' && st.cloudAllowed && st.cloudConfigured };
     },
-    async cloud(text) { return (await call('/ai/cloud', { text })).reply; }
+    async cloud(text, opts) { return (await call('/ai/cloud', { text, search: !!opts?.search, history: opts?.history || [] })).reply; }
   }
 });
 
 /* ---------- 語音播放與對話操作各自進行 ---------- */
+// 預設是「小公主可愛聲」：本機 AI 合成（PrimeTTS，WASM），在工作執行緒裡合成；另可選 Windows 本機聲線或線上自然女聲。
+const TTS_MODEL_URL = location.origin + '/ai/models/primetts_v2_xinran_fp16.onnx';
+const TTS_IDLE_MS = 5 * 60e3;
 let voice = null, speakSeq = Date.now() % 100000, utterance = null;
-try { $('voiceStyle').value = localStorage.getItem('princess-voice-style') === 'natural' ? 'natural' : 'local'; } catch {}
+let worker = null, workerSeq = 0, workerIdle = 0, cuteBroken = false, audioCtx = null, playing = null;
+const jobs = new Map();
+try { const s = localStorage.getItem('princess-voice-v2'); $('voiceStyle').value = ['cute', 'local', 'natural'].includes(s) ? s : 'cute'; } catch {}
 function pickVoice() {
   const all = speechSynthesis.getVoices().filter(v => /^zh[-_]TW/i.test(v.lang));
   const local = all.filter(v => v.localService);
-  const natural = $('voiceStyle').value === 'natural' && !status.locked && status.cloudAllowed !== false;
+  const style = $('voiceStyle').value;
+  const natural = style === 'natural' && !status.locked && status.cloudAllowed !== false;
   const online = natural && (all.find(v => !v.localService && /HsiaoYu|曉雨/i.test(v.name)) ||
     all.find(v => !v.localService && /HsiaoChen|曉臻/i.test(v.name)));
   voice = online || local.find(v => /Yating|雅婷/i.test(v.name)) || local.find(v => /Hanhan|涵涵/i.test(v.name)) || null;
   const label = voice?.name.replace(/^Microsoft\s*/, '').split(' - ')[0];
-  $('voiceNote').textContent = !voice ? '目前沒有可用的臺灣中文女聲。' :
+  $('voiceNote').textContent = style === 'cute' && !cuteBroken ? '目前聲線：小公主可愛聲（本機 AI 合成語音，不連網路）' :
+    !voice ? '目前沒有可用的臺灣中文女聲。' :
     natural && !online ? 'Edge 尚未提供臺灣自然女聲，目前使用 ' + label + '（本機）。' :
-    '目前聲線：' + label + (online ? '（線上自然女聲）' : '（本機）');
+    '目前聲線：' + label + (online ? '（線上自然女聲，朗讀文字會送到 Microsoft）' : '（本機）');
 }
 $('voiceStyle').onchange = () => {
   const style = $('voiceStyle');
-  if (style.value === 'natural' && !confirm('線上自然女聲會將朗讀文字送往 Microsoft。要啟用嗎？')) style.value = 'local';
-  try { localStorage.setItem('princess-voice-style', style.value); } catch {}
-  pickVoice();
+  if (style.value === 'natural' && !confirm('線上自然女聲會將朗讀文字送往 Microsoft。要啟用嗎？')) style.value = 'cute';
+  try { localStorage.setItem('princess-voice-v2', style.value); } catch {}
+  cuteBroken = false; stopSpeech(); pickVoice();
 };
-$('voicePreview').onclick = () => speak({reply:'嗨，我是住在小星球上的小公主。今天想和我聊些什麼呢？', emotion:'happy'});
+$('voicePreview').onclick = () => speak({ reply: '早安唷！星球上的大家都很好喔，要不要來看一下今天的行程啊？', emotion: 'happy' });
 speechSynthesis.addEventListener('voiceschanged', pickVoice);
 function feed(text, emotion, gesture, speaking) {
   call('/ai/speech', { seq: speakSeq, text, emotion, gesture, speaking }).catch(() => {});
 }
-function speak(r) {
-  stopSpeech();
-  speakSeq++;
-  if (ai.muted || !voice) { feed(r.reply, r.emotion, r.gesture, false); return; }
+
+function synth(text) {
+  clearTimeout(workerIdle);
+  if (!worker) {
+    worker = new Worker('/ai/lib/tts-worker.js', { type: 'module' });
+    worker.onmessage = e => { const j = jobs.get(e.data.id); if (!j) return; jobs.delete(e.data.id); e.data.error ? j.bad(new Error(e.data.error)) : j.ok(e.data); };
+    worker.onerror = () => freeTts(new Error('worker'));
+  }
+  return new Promise((ok, bad) => { const id = ++workerSeq; jobs.set(id, { ok, bad }); worker.postMessage({ id, text, modelUrl: TTS_MODEL_URL }); });
+}
+function freeTts(reason) {
+  worker?.terminate(); worker = null;
+  for (const j of jobs.values()) j.bad(reason || new Error('stopped'));
+  jobs.clear();
+}
+// 閒置 5 分鐘釋放合成模型的記憶體
+function scheduleTtsFree() { clearTimeout(workerIdle); workerIdle = setTimeout(() => { if (!playing) freeTts(); }, TTS_IDLE_MS); }
+
+async function speakCute(r, seq) {
+  const me = playing = { stopped: false, source: null };
+  const parts = splitSentences(r.reply);
+  try {
+    audioCtx ||= new AudioContext();
+    await audioCtx.resume();
+    let next = parts.length ? synth(parts[0]) : null;
+    for (let i = 0; i < parts.length; i++) {
+      const out = await next;
+      if (me.stopped) return;
+      next = i + 1 < parts.length ? synth(parts[i + 1]) : null;      // 邊播邊合成下一句
+      next?.catch(() => {});
+      if (!out.samples.length) continue;
+      const buffer = audioCtx.createBuffer(1, out.samples.length, out.rate);
+      buffer.copyToChannel(out.samples, 0);
+      const source = me.source = audioCtx.createBufferSource();
+      source.buffer = buffer; source.connect(audioCtx.destination);
+      const ended = new Promise(done => { source.onended = done; });
+      source.start();
+      if (seq === speakSeq) feed(r.reply, r.emotion, r.gesture, true);
+      await ended;
+      if (me.stopped) return;
+    }
+    if (seq === speakSeq) feed(r.reply, r.emotion, r.gesture, false);
+  } catch (e) {
+    if (me.stopped) return;
+    cuteBroken = true; freeTts(); pickVoice();                     // 合成失敗就改用 Windows 聲線，不讓小公主沒聲音
+    speakSystem(r, seq);
+  } finally { if (playing === me) { playing = null; scheduleTtsFree(); } }
+}
+function speakSystem(r, seq) {
+  if (!voice) { feed(r.reply, r.emotion, r.gesture, false); return; }
   const u = new SpeechSynthesisUtterance(r.reply.replace(/[「」]/g, '').replace(/[~～]/g, '。'));
   utterance = u;
   u.voice = voice;
   u.lang = voice.lang;
   u.rate = voice.localService ? .96 : .98;
-  u.pitch = voice.localService ? 1.13 : 1.03;
-  u.onstart = () => { if (utterance === u) feed(r.reply, r.emotion, r.gesture, true); };
+  u.pitch = 1.03;
+  u.onstart = () => { if (utterance === u && seq === speakSeq) feed(r.reply, r.emotion, r.gesture, true); };
   u.onend = u.onerror = () => { if (utterance === u) { utterance = null; feed(r.reply, r.emotion, r.gesture, false); } };
   speechSynthesis.speak(u);
 }
+function speak(r) {
+  stopSpeech();
+  const seq = ++speakSeq;
+  if (ai.muted) { feed(r.reply, r.emotion, r.gesture, false); return; }
+  if ($('voiceStyle').value === 'cute' && !cuteBroken) speakCute(r, seq);
+  else speakSystem(r, seq);
+}
 function stopSpeech() {
-  if (!utterance) return;
-  utterance = null;
-  speechSynthesis.cancel();
-  feed('', 'idle', '', false);
+  const had = !!(utterance || playing);
+  if (playing) { playing.stopped = true; try { playing.source?.stop(); } catch {} playing = null; scheduleTtsFree(); }
+  if (utterance) { utterance = null; speechSynthesis.cancel(); }
+  if (had) feed('', 'idle', '', false);
 }
 
 /* ---------- 畫面 ---------- */
@@ -206,7 +269,7 @@ function add(who, text, extra) {
   while (log.children.length > 80) log.firstElementChild.remove();
   return b;
 }
-const SRC = { L1: '本機回答', L2: 'Edge 裝置模型', L3: '個人雲端' };
+const SRC = { L1: '本機回答', L2: 'Edge 裝置模型', L3: 'Groq AI' };
 function show(r) {
   const extra = document.createDocumentFragment();
   if (r.events?.length) {
@@ -232,7 +295,7 @@ function show(r) {
     for (const c of r.choices) { const b = document.createElement('button'); b.className = 'btn cream'; b.textContent = c.label; b.onclick = () => { lock(card); send(c.say); }; row.append(b); }
     card.append(row); extra.append(card);
   }
-  const src = document.createElement('span'); src.className = 'src'; src.textContent = SRC[r.source] || '本機回答'; extra.append(src);
+  const src = document.createElement('span'); src.className = 'src'; src.textContent = (SRC[r.source] || '本機回答') + (r.searched ? '・有上網查詢，內容請自行查證' : ''); extra.append(src);
   add('her', r.reply, extra);
   if (typeof r.muted === 'boolean') { ai.muted = r.muted; $('muteBtn').classList.toggle('on', r.muted); }
   if (typeof r.dnd === 'boolean') { ai.dnd = r.dnd; $('dndBtn').classList.toggle('on', r.dnd); saveFlags(); }
@@ -258,38 +321,69 @@ function send(text) {
 $('form').onsubmit = e => { e.preventDefault(); const t = $('text').value; $('text').value = ''; send(t); };
 $('muteBtn').onclick = () => { ai.muted = !ai.muted; $('muteBtn').classList.toggle('on', ai.muted); if (ai.muted) stopSpeech(); saveFlags(); };
 $('dndBtn').onclick = () => { ai.dnd = !ai.dnd; $('dndBtn').classList.toggle('on', ai.dnd); saveFlags(); };
-$('clearBtn').onclick = () => { log.replaceChildren(); ai.cancel(); activeCard = null; };
+$('clearBtn').onclick = () => { stopSpeech(); log.replaceChildren(); ai.cancel(); ai.forgetChat(); activeCard = null; };
 // 靜音、勿擾與問候時間只是本機偏好，不含對話內容
 function saveFlags() { try { localStorage.setItem('princess-chat-flags', JSON.stringify({ muted: ai.muted, dnd: ai.dnd })); } catch {} }
 try { const f = JSON.parse(localStorage.getItem('princess-chat-flags') || '{}'); ai.muted = !!f.muted; ai.dnd = !!f.dnd; } catch {}
 $('muteBtn').classList.toggle('on', ai.muted); $('dndBtn').classList.toggle('on', ai.dnd);
 
-/* ---------- 語音辨識：Vosk（WASM，在這個視窗裡執行），按住說話；錄音只在記憶體，不寫入磁碟 ---------- */
+/* ---------- 語音辨識 ---------- */
+// 本機模式：Vosk（WASM，在這個視窗裡執行）。Groq AI 模式且使用者另外開啟時：錄音送 Groq whisper-large-v3（失敗改回本機）。
+// 錄音只放在記憶體，不寫入磁碟。
 const MODEL_URL = location.origin + '/ai/models/vosk-model-small-cn-0.22.tar.gz';
-const MAX_SEC = 30, IDLE_FREE_MS = 20 * 60e3;
+const MAX_SEC = 30, IDLE_FREE_MS = 20 * 60e3, RATE = 16000;
+const END_SILENCE_MS = 2000, NO_SPEECH_MS = 8000;      // 免按模式：停頓 2 秒才送出；8 秒沒聲音就取消
 let model = null, modelLoading = null, idleTimer = 0;
-let handsFree = false, preparing = false;
-let rec = null;   // { stream, ctx, node, src, recognizer, timer, cancelled, text }
+let handsFree = false, preparing = false, holding = false;
+let rec = null;   // { stream, ctx, node, src, chunks, recognizer, timer, vad }
 function loadScript(src) { return new Promise((ok, bad) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = bad; document.head.append(s); }); }
+let converter = null;
+async function ensureConverter() {
+  if (!converter) { const cc = await import('/ai/lib/opencc-cn2t.js'); converter = cc.Converter({ from: 'cn', to: 'twp' }); toTraditional = s => converter(s); }
+}
 async function ensureModel() {
   if (model) return model;
   if (!modelLoading) modelLoading = (async () => {
-    $('live').textContent = '正在準備本機語音辨識…';
     if (!window.Vosk) await loadScript('/ai/lib/vosk.js');
-    const [m, cc] = await Promise.all([window.Vosk.createModel(MODEL_URL), import('/ai/lib/opencc-cn2t.js')]);
-    const conv = cc.Converter({ from: 'cn', to: 'twp' });
-    toTraditional = s => conv(s);
-    model = m; $('live').textContent = '';
+    const [m] = await Promise.all([window.Vosk.createModel(MODEL_URL), ensureConverter()]);
+    model = m;
     return m;
   })().catch(e => { modelLoading = null; throw e; });
   return modelLoading;
 }
-// 閒置 5 分鐘就釋放語音模型的記憶體，下次按麥克風再載入
+// 閒置 20 分鐘就釋放語音模型的記憶體，下次按麥克風再載入
 function scheduleFree() {
   clearTimeout(idleTimer);
   idleTimer = setTimeout(() => { if (model && !rec) { model.terminate(); model = null; modelLoading = null; $('live').textContent = ''; } }, IDLE_FREE_MS);
 }
 const tidy = s => toTraditional(String(s || '').replace(/(?<=[㐀-鿿])\s+(?=[㐀-鿿])/g, '').trim());
+
+// 本機辨識器：result 事件是非同步回來的，送出最後一段後要等「安靜一陣子」才算收齊
+function voskSession(m) {
+  const recognizer = new m.KaldiRecognizer(RATE);
+  const s = { text: '', partial: '', quiet: null, onQuiet: null };
+  recognizer.on('partialresult', msg => { s.partial = msg.result.partial || ''; if (rec) $('live').textContent = '聽到：' + tidy(s.partial); s.arm(); });
+  recognizer.on('result', msg => { const t = msg.result.text || ''; if (t) s.text += (s.text ? ' ' : '') + t; s.partial = ''; s.arm(); });
+  s.arm = () => { if (!s.onQuiet) return; clearTimeout(s.quiet); s.quiet = setTimeout(s.onQuiet, 1200); };
+  s.feed = x => recognizer.acceptWaveformFloat(x, RATE);
+  s.finish = () => new Promise(done => {
+    const stop = () => { clearTimeout(s.quiet); clearTimeout(limit); s.onQuiet = null; done(correctAsr(tidy(s.text || s.partial))); };
+    const limit = setTimeout(stop, 15000);
+    s.onQuiet = stop; recognizer.retrieveFinalResult(); s.quiet = setTimeout(stop, 4000);
+  });
+  s.remove = () => { try { recognizer.remove(); } catch {} };
+  return s;
+}
+function wavBase64(chunks) {
+  const n = chunks.reduce((a, c) => a + c.length, 0), b = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, RATE, true); b.setUint32(28, RATE * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); str(36, 'data'); b.setUint32(40, n * 2, true);
+  let o = 44; for (const c of chunks) for (const v of c) { b.setInt16(o, Math.max(-32768, Math.min(32767, Math.round(v * 32767))), true); o += 2; }
+  const bytes = new Uint8Array(b.buffer); let bin = '';
+  for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+  return btoa(bin);
+}
 async function startRec() {
   if (preparing || rec || busy) return;
   preparing = true; clearTimeout(idleTimer);
@@ -298,30 +392,36 @@ async function startRec() {
   mic.classList.add('busy'); mic.textContent = '準備中…';
   let stream;
   try {
-    const ready = ensureModel(); ready.catch(() => {});
+    await refreshStatus();
+    const cloud = !!status.cloudSttActive;
+    await ensureConverter();
+    const ready = cloud ? null : ensureModel(); ready?.catch(() => {});
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    const m = await ready;
     if (!holding) { stream.getTracks().forEach(t => t.stop()); resetMic(); return; }
-    const ctx = new AudioContext({ sampleRate: 16000 });
-    const recognizer = new m.KaldiRecognizer(16000);
-    const r = rec = { stream, ctx, recognizer, cancelled: false, text: '', partial: '' };
-    recognizer.on('partialresult', msg => { r.partial = msg.result.partial || ''; $('live').textContent = '聽到：' + tidy(r.partial); });
-    recognizer.on('result', msg => { const t = msg.result.text || ''; if (t) r.text += (r.text ? ' ' : '') + t; if (r.final) r.final(); });
+    const ctx = new AudioContext({ sampleRate: RATE });
+    const r = rec = { stream, ctx, cloud, chunks: [], session: null, fed: 0, floor: 0.004, heard: 0, lastSound: 0, started: performance.now(), stopped: false };
     r.src = ctx.createMediaStreamSource(stream);
-    r.node = ctx.createScriptProcessor(4096, 1, 1);
-    let lastSound = 0;
+    r.node = ctx.createScriptProcessor(2048, 1, 1);
+    // 一拿到麥克風就開始收音（模型還在載入時先存在記憶體），開頭的字不會漏掉
+    const pump = () => { if (!r.session) return; while (r.fed < r.chunks.length) r.session.feed(r.chunks[r.fed++]); };
     r.node.onaudioprocess = e => {
       if (r.stopped) return;
-      const samples = e.inputBuffer.getChannelData(0);
-      recognizer.acceptWaveformFloat(samples, ctx.sampleRate);
+      const samples = new Float32Array(e.inputBuffer.getChannelData(0));
+      r.chunks.push(samples); pump();
+      let power = 0; for (const x of samples) power += x * x;
+      const rms = Math.sqrt(power / samples.length), now = performance.now();
+      r.floor = rms < r.floor ? rms : r.floor * 1.01 + 0.00002;           // 背景噪音底線隨環境調整
+      if (rms > Math.max(0.008, Math.min(r.floor * 3, 0.05))) { r.heard++; r.lastSound = now; }
       if (!handsFree) return;
-      let power = 0; for (const x of samples) power += x*x;
-      if (power/samples.length > .00025) lastSound = performance.now();
-      if (lastSound && performance.now()-lastSound > 1400) stopRec(false);
+      if (r.heard >= 2 && now - r.lastSound > END_SILENCE_MS) stopRec(false);
+      else if (r.heard < 2 && now - r.started > NO_SPEECH_MS) { stopRec(true); $('live').textContent = '沒有聽到聲音，請靠近麥克風再試一次。'; }
     };
     r.src.connect(r.node); r.node.connect(ctx.destination);
+    r.attach = async () => { const m = await ready; if (!r.session) { r.session = voskSession(m); pump(); } };
+    if (!cloud) r.attach().catch(() => { if (rec === r) { stopRec(true); add('her', '語音辨識沒有辦法啟動，可以改用打字跟我說話喔。'); } });
     r.timer = setTimeout(() => stopRec(false), MAX_SEC * 1000);
     mic.classList.remove('busy'); mic.classList.add('rec'); mic.textContent = handsFree ? '● 聆聽中，停頓後送出' : '● 放開送出';
+    $('live').textContent = cloud ? '請說（用 Groq 辨識）…' : '請說…';
   } catch (e) {
     if (stream) stream.getTracks().forEach(t => t.stop());
     resetMic();
@@ -329,23 +429,36 @@ async function startRec() {
   } finally { preparing = false; }
 }
 function resetMic() { const mic = $('mic'); mic.classList.remove('rec', 'busy'); mic.textContent = '🎙 按住說話'; }
+async function recognizeLocal(r) {
+  if (r.cloud) { const m = await ensureModel(); r.session = voskSession(m); r.fed = 0; }
+  else await r.attach();
+  while (r.fed < r.chunks.length) r.session.feed(r.chunks[r.fed++]);
+  return r.session.finish();
+}
 async function stopRec(cancel) {
   const r = rec; if (!r || r.stopped) return;
   handsFree = false; holding = false;
   r.stopped = true; clearTimeout(r.timer);
   try { r.src.disconnect(); r.node.disconnect(); } catch {}
   r.stream.getTracks().forEach(t => t.stop());
-  const finished = new Promise(ok => { r.final = ok; setTimeout(ok, 1500); });
-  if (!cancel) r.recognizer.retrieveFinalResult();
-  if (!cancel) await finished;
-  try { r.recognizer.remove(); } catch {}
   r.ctx.close();
-  rec = null; resetMic(); scheduleFree();
-  const text = tidy(r.text || r.partial);
-  $('live').textContent = cancel ? '已取消，沒有送出。' : '';
-  if (!cancel) { if (text) send(text); else $('live').textContent = '沒有聽清楚，可以再說一次或改用打字。'; }
+  rec = null; resetMic();
+  if (cancel) { r.session?.remove(); r.chunks = []; $('live').textContent = '已取消，沒有送出。'; scheduleFree(); return; }
+  const mic = $('mic'); mic.classList.add('busy'); mic.textContent = '辨識中…'; preparing = true; $('live').textContent = '辨識中…';
+  let text = '', note = '';
+  try {
+    if (r.cloud) {
+      if (r.heard >= 2) {     // 幾乎沒聲音時不送出，避免辨識模型自己編句子
+        try { text = tidy((await call('/ai/transcribe', { audio: wavBase64(r.chunks) })).text); }
+        catch { note = 'Groq 辨識暫時不能用，這次改用本機辨識。'; text = await recognizeLocal(r); }
+      }
+    } else text = await recognizeLocal(r);
+  } catch { note = '語音辨識發生問題，請再說一次或改用打字。'; }
+  r.session?.remove(); r.chunks = [];
+  resetMic(); preparing = false; scheduleFree();
+  $('live').textContent = note || (text ? '' : '沒有聽清楚，可以再說一次或改用打字。');
+  if (text) send(text);
 }
-let holding = false;
 const mic = $('mic');
 mic.addEventListener('pointerdown', e => { e.preventDefault(); if (handsFree && rec) { stopRec(false); return; } handsFree = false; mic.setPointerCapture(e.pointerId); holding = true; startRec(); });
 mic.addEventListener('pointerup', () => { holding = false; if (rec) stopRec(false); });
@@ -356,12 +469,12 @@ addEventListener('keydown', e => {
   if (e.code === 'Space' && !document.activeElement?.matches('input,select,button,textarea') && !e.repeat) { e.preventDefault(); holding = true; startRec(); }
 });
 addEventListener('keyup', e => { if (e.code === 'Space' && !document.activeElement?.matches('input,select,button,textarea')) { holding = false; if (rec) stopRec(false); } });
-addEventListener('pagehide', () => { if (rec) stopRec(true); stopSpeech(); feed('', 'idle', '', false); if (model) model.terminate(); });
+addEventListener('pagehide', () => { if (rec) stopRec(true); stopSpeech(); freeTts(); feed('', 'idle', '', false); if (model) model.terminate(); });
 
 /* ---------- 開啟時：主動問候（冷卻 15 分鐘、每小時最多 2 次、勿擾時不問候） ---------- */
 await refreshStatus();
 pickVoice();
-ensureModel().then(scheduleFree).catch(() => { $('live').textContent = '語音模型未就緒，按麥克風可重試。'; });
+if (!status.cloudSttActive) ensureModel().then(scheduleFree).catch(() => { $('live').textContent = '語音模型未就緒，按麥克風可重試。'; });
 async function checkVoiceRequest() {
   try {
     if (!document.hidden) {

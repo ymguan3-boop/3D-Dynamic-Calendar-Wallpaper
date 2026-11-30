@@ -242,6 +242,25 @@ function baSplit(s, now) {
   return null;
 }
 
+/* 本機語音辨識（小型模型）常把指令詞聽成同音或近音字。只用在語音輸入，而且只在上下文吻合時修正，打字的內容不改。 */
+const WHEN = '(?=(下|上|這|本|明|後|今|大後|禮拜|星期|週|周|早上|上午|中午|下午|晚上|[0-9]|[一二兩三四五六七八九十]+(月|號|日|點|天)))';
+const ASR_FIX = [
+  [new RegExp('改(道|造|到了)' + WHEN, 'g'), '改到'],
+  [new RegExp('(引導|眼罩|言道|嚴到)' + WHEN, 'g'), '延到'],
+  [new RegExp('(?<=[把將].{1,12})(一道|依照|移到了)' + WHEN, 'g'), '移到'],
+  [/(?<=(什麼|沒有|哪些|看看|查|的))形成(?!了)/g, '行程'],
+  [/形成(?=(有哪些|有什麼|嗎|表))/g, '行程'],
+  [/^現在(季節|級別|即便|幾典)(了)?$/g, '現在幾點'],
+  [/^(開啟|打開|關閉)(儘早|盡早|敬仰|警報)模式$/g, '$1勿擾模式'],
+  [/^(白白|拜白)$/g, '掰掰'],
+  [/幾(句|機|脊)(?=(狐狸|兔子|綿羊|小鳥|蝴蝶))/g, '幾隻'],
+];
+export function correctAsr(text) {
+  let s = String(text || '');
+  for (const [from, to] of ASR_FIX) s = s.replace(from, to);
+  return s;
+}
+
 /* classify(text, { now, pending }) → { intent, date?, range?, time?, title?, issues:[], text } */
 export function classify(rawText, ctx = {}) {
   const now = ctx.now || new Date();
@@ -302,7 +321,11 @@ export function classify(rawText, ctx = {}) {
     out.intent = RX.residents.test(s) ? 'residents' : 'planet'; return out;
   }
   const isQuery = RX.query.test(s) && !explicitAdd;
-  if (isQuery || (out.range && !explicitAdd)) { out.intent = 'calendar_query'; return out; }
+  if (isQuery || (out.range && !explicitAdd)) {
+    out.intent = 'calendar_query';
+    out.weakQuery = !/行程|行事曆|行事历|安排|會議|会议|開會|开会|有空|空嗎|空吗|忙|什麼事|什么事/.test(s);   // 沒有明講行程（雲端模式下可能只是聊天）
+    return out;
+  }
   const question = /(嗎|吗|呢|如何|怎麼樣|怎么样|是不是|有沒有)$/.test(s);
   // 聊天話題（心情、稱讚、故事、道謝…）帶到「今天」也不是要新增行程
   const otherTopic = RX.planet.test(s) || RX.residents.test(s) || RX.timeNow.test(s) || RX.dateToday.test(s) ||
@@ -311,6 +334,7 @@ export function classify(rawText, ctx = {}) {
   const whenOnly = out.date && out.time && !question && !extractTitle(s, [datePart, timePart]);   // 只說了日期時間：要新增，再補問標題
   if (explicitAdd || RX.add.test(s) || (hasWhen && RX.eventNoun.test(s) && !question) || loose || whenOnly) {
     out.intent = 'calendar_add';
+    out.looseAdd = !explicitAdd && !RX.add.test(s) && !RX.eventNoun.test(s) && !whenOnly;   // 只靠「有日期＋其他字」判斷
     out.title = extractTitle(s, [datePart, timePart]);
     return out;
   }

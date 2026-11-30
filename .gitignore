@@ -15,3 +15,4 @@ Thumbs.db
 # T02 測試音檔（可由 tests/voice/make-audio.ps1 與 add-noise.cjs 重新產生）
 **/tests/voice/out*/
 **/tests/voice/16k*/
+**/ai/models/*.onnx

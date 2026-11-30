@@ -122,7 +122,7 @@ public static class PlanetAi {
     string file = Path.Combine(root, path.Substring(1).Replace('/', Path.DirectorySeparatorChar));
     if (!File.Exists(file)) return null;
     string ext = Path.GetExtension(file).ToLowerInvariant();
-    string type = ext == ".js" ? "text/javascript; charset=utf-8" : ext == ".wasm" ? "application/wasm" :
+    string type = ext == ".js" || ext == ".mjs" ? "text/javascript; charset=utf-8" : ext == ".wasm" ? "application/wasm" : ext == ".onnx" ? "application/octet-stream" :
       ext == ".gz" || ext == ".tgz" ? "application/gzip" : ext == ".json" ? "application/json; charset=utf-8" : null;
     if (type == null) return null;
     var r = new AiResponse(); r.Type = type; r.Body = File.ReadAllBytes(file); return r;
@@ -185,7 +185,7 @@ public static class PlanetAi {
     try { if (File.Exists(SettingsFile)) settings = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(SettingsFile, Encoding.UTF8)) ?? new Dictionary<string, object>(); }
     catch { settings = new Dictionary<string, object>(); }
     Default("mode", "official"); Default("hotkey", "Ctrl+Alt+P"); Default("subtitles", true); Default("maskTitles", false);
-    Default("greetCooldown", 15); Default("greetPerHour", 2); Default("cloudConsent", false); Default("voice", "");
+    Default("greetCooldown", 15); Default("greetPerHour", 2); Default("cloudConsent", false); Default("voice", ""); Default("cloudStt", false); Default("city", "");
     if (!settings.ContainsKey("install")) settings["install"] = NewToken().Substring(0, 24);
     EnforcePolicy(); SaveSettings();
     Hotkey.Desired = Str("hotkey");
@@ -212,7 +212,7 @@ public static class PlanetAi {
   static readonly Dictionary<string, Proposal> proposals = new Dictionary<string, Proposal>();
   static readonly Dictionary<string, DateTime> committed = new Dictionary<string, DateTime>();
   static readonly string[] Emotions = { "idle", "blink", "happy", "talk", "shy", "star", "sad", "wow" };
-  static readonly string[] PostRoutes = { "/ai/calendar/propose", "/ai/calendar/commit", "/ai/speech", "/ai/open-chat", "/ai/groq-key", "/ai/voice", "/ai/mode", "/ai/settings", "/ai/log/clear", "/ai/cloud" };
+  static readonly string[] PostRoutes = { "/ai/calendar/propose", "/ai/calendar/commit", "/ai/speech", "/ai/open-chat", "/ai/groq-key", "/ai/voice", "/ai/mode", "/ai/settings", "/ai/log/clear", "/ai/cloud", "/ai/transcribe" };
   static readonly string[] Gestures ={ "", "wave", "pet", "reach", "water", "stars", "thumb", "cheer", "sit" };
 
   static Dictionary<string, object> Calendar(out int rev) {
@@ -314,6 +314,7 @@ public static class PlanetAi {
           ",\"deviceAllowed\":" + (AllowDevice && !LockOfficial ? "true" : "false") +
           ",\"cloudAllowed\":" + (AllowCloud && !LockOfficial ? "true" : "false") +
           ",\"cloudConfigured\":" + (HasKey ? "true" : "false") +
+          ",\"cloudSttActive\":" + (Str("mode") == "personal" && Bool("cloudStt") && AllowCloud && !LockOfficial && HasKey ? "true" : "false") +
           ",\"hotkeyActive\":" + (Hotkey.Active ? "true" : "false") +
           ",\"settings\":" + json.Serialize(PublicSettings()) + "}");
       }
@@ -341,7 +342,7 @@ public static class PlanetAi {
     if (path == "/ai/feed") {
       lock (sync) return AiResponse.Json(200, "{\"onPhone\":" + (((DateTime.UtcNow - lastChatPoll).TotalSeconds < 4 || (DateTime.UtcNow - lastChatRequest).TotalSeconds < 5) ? "true" : "false") + ",\"speech\":" + speech + ",\"subtitles\":" + (Bool("subtitles") ? "true" : "false") + ",\"maskTitles\":" + (Bool("maskTitles") ? "true" : "false") + "}");
     }
-    var body = Parse(readBody(16384));
+    var body = Parse(readBody(path == "/ai/transcribe" ? 1500000 : 16384));
     if (body == null) return AiResponse.Json(400, Err(400, "bad_json"));
     if (path == "/ai/calendar/propose") return Propose(body);
     if (path == "/ai/calendar/commit") return Commit(body);
@@ -387,6 +388,13 @@ public static class PlanetAi {
         string hk = S(body, "hotkey");
         if (hk != null) { if (!Hotkey.Valid(hk)) return AiResponse.Json(400, Err(400, "bad_hotkey")); settings["hotkey"] = hk; Hotkey.Desired = hk; }
         foreach (var k in new[] { "subtitles", "maskTitles" }) { object v; if (body.TryGetValue(k, out v) && v is bool) settings[k] = v; }
+        object stt; if (body.TryGetValue("cloudStt", out stt) && stt is bool) {
+          // sending recordings to the cloud needs its own explicit consent
+          object agree; if ((bool)stt && !(body.TryGetValue("consent", out agree) && agree is bool && (bool)agree)) return AiResponse.Json(400, Err(400, "consent_required"));
+          if ((bool)stt && (LockOfficial || !AllowCloud)) return AiResponse.Json(403, Err(403, "locked_by_policy"));
+          settings["cloudStt"] = stt;
+        }
+        string city = S(body, "city"); if (city != null) { city = city.Trim(); if (city.Length > 20 || Regex.IsMatch(city, "[^\\p{L}\\p{N} ]")) return AiResponse.Json(400, Err(400, "bad_city")); settings["city"] = city; }
         foreach (var k in new[] { "greetCooldown", "greetPerHour" }) { object v; if (body.TryGetValue(k, out v) && v is int && (int)v >= (k == "greetCooldown" ? 15 : 0) && (int)v <= (k == "greetCooldown" ? 240 : 2)) settings[k] = v; }
         string voice = S(body, "voice"); if (voice != null && voice.Length <= 120 && !Regex.IsMatch(voice, "[\\u0000-\\u001f<>]")) settings["voice"] = voice;
         SaveSettings();
@@ -395,59 +403,159 @@ public static class PlanetAi {
     }
     if (path == "/ai/log/clear") { ClearLogs(wallpaperLog); return AiResponse.Json(200, "{\"ok\":true}"); }
     if (path == "/ai/cloud") return Cloud(body);
+    if (path == "/ai/transcribe") return Transcribe(body);
     return AiResponse.Json(404, Err(404, "not_found"));
   }
   static Dictionary<string, object> PublicSettings() {
     var d = new Dictionary<string, object>();
-    foreach (var k in new[] { "mode", "hotkey", "subtitles", "maskTitles", "greetCooldown", "greetPerHour", "voice" }) { object v; if (settings.TryGetValue(k, out v)) d[k] = v; }
+    foreach (var k in new[] { "mode", "hotkey", "subtitles", "maskTitles", "greetCooldown", "greetPerHour", "voice", "cloudStt", "city" }) { object v; if (settings.TryGetValue(k, out v)) d[k] = v; }
     return d;
   }
 
-  // ---------- L3 cloud gateway (optional; disabled unless policy allows, a gateway URL is set and the user consented) ----------
-  static AiResponse Cloud(Dictionary<string, object> body) {
-    string key;
+  // ---------- Groq (optional personal mode): chat with built-in web search, and speech-to-text ----------
+  // Only used when: personal mode chosen with consent, policy allows cloud, and the user saved their own key.
+  // Chat sends the current question plus the recent *chat* turns the page keeps (never calendar data).
+  static readonly string[] ChatModels = { "openai/gpt-oss-120b", "openai/gpt-oss-20b" };   // second one has its own rate limit
+  const string SttModel = "whisper-large-v3";
+
+  static bool CloudReady(out string key) {
+    key = null;
     lock (sync) {
       EnforcePolicy();
-      if (Str("mode") != "personal" || !AllowCloud || LockOfficial || !HasKey) { Log("cloud.blocked"); return AiResponse.Json(403, Err(403, "cloud_disabled")); }
-      try { key = ReadProtected(KeyFile); } catch { return AiResponse.Json(503, Err(503,"key_unavailable")); }
+      if (Str("mode") != "personal" || !AllowCloud || LockOfficial || !HasKey) return false;
+      try { key = ReadProtected(KeyFile); } catch { return false; }
     }
+    return !string.IsNullOrEmpty(key);
+  }
+
+  static string SystemPrompt(bool search) {
+    var now = DateTime.Now;
+    string[] week = { "日", "一", "二", "三", "四", "五", "六" };
+    string city; lock (sync) city = Str("city");
+    return "你是住在小星球上的小公主，個性溫柔、好奇、活潑，正在用語音和使用者聊天。" +
+      "一律使用臺灣人日常說話的繁體中文和臺灣用語，語氣親切自然，可以偶爾加「喔、耶、唷、啦」，不要用中國大陸用語。" +
+      "回答會直接唸出來：不要用 Markdown、條列符號、表情符號、網址或引用標記，盡量不要夾雜英文。" +
+      "一般聊天回答一到三句；問天氣或新聞時最多六句，新聞挑最重要的三則各用一句話說。" +
+      "現在時間是 " + now.ToString("yyyy年M月d日") + "（星期" + week[(int)now.DayOfWeek] + "）" + now.ToString("HH:mm") + "（使用者電腦時間）。" +
+      (city.Length > 0 ? "使用者所在地是「" + city + "」，問天氣沒有指定地點時就用這裡。" : "還不知道使用者在哪裡，問天氣沒有指定地點時，先問是哪個縣市。") +
+      (search ? "請用網路搜尋取得最新資料再回答，天氣要說明是哪一天、哪個地點；搜尋不到或不確定就直接說查不到，絕對不要編造。" :
+                "你這次不能上網；需要即時資料時請說要查一下才知道，不要編造。") +
+      "你看不到也不能修改使用者的行事曆或電腦；被問到行程時，請他說「明天有什麼行程」之類的話。";
+  }
+
+  static List<object> History(Dictionary<string, object> body) {
+    var list = new List<object>(); object raw;
+    if (!body.TryGetValue("history", out raw) || !(raw is ArrayList)) return list;
+    foreach (var item in (ArrayList)raw) {
+      var d = item as Dictionary<string, object>; string role = S(d, "role"), content = S(d, "content");
+      if ((role != "user" && role != "assistant") || string.IsNullOrEmpty(content)) continue;
+      if (content.Length > 600) content = content.Substring(0, 600);
+      var m = new Dictionary<string, object>(); m["role"] = role; m["content"] = content; list.Add(m);
+    }
+    if (list.Count > 8) list.RemoveRange(0, list.Count - 8);
+    return list;
+  }
+
+  static System.Net.HttpWebRequest GroqRequest(string url, string key, int timeoutMs) {
+    System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+    var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+    req.Headers["Authorization"] = "Bearer " + key;
+    req.Method = "POST"; req.Timeout = timeoutMs; req.ReadWriteTimeout = timeoutMs; req.AllowAutoRedirect = false;
+    return req;
+  }
+  static string Send(System.Net.HttpWebRequest req, byte[] data) {
+    req.ContentLength = data.Length;
+    using (var s = req.GetRequestStream()) s.Write(data, 0, data.Length);
+    using (var res = (System.Net.HttpWebResponse)req.GetResponse())
+    using (var reader = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) return reader.ReadToEnd();
+  }
+  static string FailCode(int status) {
+    return status == 0 ? "offline" : status == 429 || status == 413 ? "rate_limited" : status == 401 || status == 403 ? "bad_key" :
+           status == 404 ? "model_unavailable" : "gateway_error";
+  }
+
+  static AiResponse Cloud(Dictionary<string, object> body) {
+    string key;
+    if (!CloudReady(out key)) { Log("cloud.blocked"); return AiResponse.Json(403, Err(403, "cloud_disabled")); }
     string text = S(body, "text") ?? "";
     if (text.Length < 1 || text.Length > 500) return AiResponse.Json(400, Err(400, "bad_text"));
-    // only the single question is sent: no history, no calendar, no local state
-    string payload = json.Serialize(new { model = "llama-3.3-70b-versatile", max_completion_tokens = 240, messages = new[] {
-      new { role = "system", content = "你是星球上的小公主，請用自然溫柔的臺灣繁體中文回答一到兩句，適合朗讀。不要編造行程。" },
-      new { role = "user", content = text } } });
-    for (int attempt = 0; attempt < 2; attempt++) {
+    object sv; bool search = body.TryGetValue("search", out sv) && sv is bool && (bool)sv;
+
+    var messages = new List<object>();
+    var sys = new Dictionary<string, object>(); sys["role"] = "system"; sys["content"] = SystemPrompt(search); messages.Add(sys);
+    messages.AddRange(History(body));
+    var user = new Dictionary<string, object>(); user["role"] = "user"; user["content"] = text; messages.Add(user);
+
+    int status = 0;
+    for (int attempt = 0; attempt < ChatModels.Length; attempt++) {
+      var p = new Dictionary<string, object>();
+      p["model"] = ChatModels[attempt]; p["messages"] = messages; p["reasoning_effort"] = "low";
+      p["max_completion_tokens"] = search ? 2048 : 900;
+      if (search) { var tool = new Dictionary<string, object>(); tool["type"] = "browser_search"; p["tools"] = new object[] { tool }; p["tool_choice"] = "required"; }
       try {
-        var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(GroqUrl);
-        req.Headers["Authorization"] = "Bearer " + key;
-        req.Method = "POST"; req.ContentType = "application/json"; req.Timeout = 15000; req.ReadWriteTimeout = 15000; req.AllowAutoRedirect = false;
-        byte[] data = Encoding.UTF8.GetBytes(payload);
-        using (var s = req.GetRequestStream()) s.Write(data, 0, data.Length);
-        using (var res = (System.Net.HttpWebResponse)req.GetResponse())
-        using (var reader = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) {
-          var answer = Parse(reader.ReadToEnd());
-          var choices = answer == null || !answer.ContainsKey("choices") ? null : answer["choices"] as System.Collections.IList;
-          var first = choices == null || choices.Count == 0 ? null : choices[0] as Dictionary<string,object>;
-          var msg = first == null || !first.ContainsKey("message") ? null : first["message"] as Dictionary<string,object>;
-          string reply = msg == null ? null : S(msg,"content");
-          if (reply == null) { Log("cloud.bad_reply"); return AiResponse.Json(502, Err(502, "bad_reply")); }
-          if (reply.Length > 600) reply = reply.Substring(0, 600);
-          Log("cloud.ok");
-          return AiResponse.Json(200, "{\"reply\":" + json.Serialize(reply) + "}");
-        }
+        var req = GroqRequest(GroqUrl, key, search ? 60000 : 20000); req.ContentType = "application/json";
+        var big = new JavaScriptSerializer(); big.MaxJsonLength = 16 * 1024 * 1024;   // search results can be long
+        var answer = big.Deserialize<Dictionary<string, object>>(Send(req, Encoding.UTF8.GetBytes(json.Serialize(p))));
+        var choices = answer == null || !answer.ContainsKey("choices") ? null : answer["choices"] as System.Collections.IList;
+        var first = choices == null || choices.Count == 0 ? null : choices[0] as Dictionary<string, object>;
+        var msg = first == null || !first.ContainsKey("message") ? null : first["message"] as Dictionary<string, object>;
+        string reply = msg == null ? null : S(msg, "content");
+        if (string.IsNullOrWhiteSpace(reply)) { Log("cloud.bad_reply"); status = 502; continue; }
+        if (reply.Length > 1500) reply = reply.Substring(0, 1500);
+        Log("cloud.ok" + (search ? " search" : "") + (attempt > 0 ? " fallback" : ""));
+        return AiResponse.Json(200, "{\"reply\":" + json.Serialize(reply) + ",\"searched\":" + (search ? "true" : "false") + "}");
       } catch (System.Net.WebException e) {
         var res = e.Response as System.Net.HttpWebResponse;
-        if (res != null && (int)res.StatusCode == 429 && attempt == 0) {
-          int wait; string ra = res.Headers["Retry-After"];
-          if (int.TryParse(ra, out wait) && wait >= 0 && wait <= 10) { Log("cloud.retry_after"); System.Threading.Thread.Sleep(wait * 1000); continue; }
-        }
-        int code = res != null ? (int)res.StatusCode : 0;
-        Log("cloud.fail " + (code == 0 ? "network" : code.ToString()));
-        return AiResponse.Json(503, Err(503, code == 429 ? "rate_limited" : code == 0 ? "offline" : "gateway_error"));
-      } catch { Log("cloud.fail error"); return AiResponse.Json(503, Err(503, "gateway_error")); }
+        status = res != null ? (int)res.StatusCode : 0;
+        Log("cloud.fail " + (status == 0 ? "network" : status.ToString()));
+        if (status == 0 || status == 401 || status == 403) break;   // the other model would fail the same way
+      } catch { Log("cloud.fail error"); status = 502; }
     }
-    return AiResponse.Json(503, Err(503, "rate_limited"));
+    return AiResponse.Json(503, Err(503, FailCode(status)));
+  }
+
+  // Speech-to-text: the recording is held in memory only, sent to Groq, and never written to disk or logged.
+  static AiResponse Transcribe(Dictionary<string, object> body) {
+    string key;
+    bool allowed; lock (sync) allowed = Bool("cloudStt");
+    if (!allowed || !CloudReady(out key)) { Log("stt.blocked"); return AiResponse.Json(403, Err(403, "cloud_disabled")); }
+    byte[] wav;
+    try { wav = Convert.FromBase64String(S(body, "audio") ?? ""); } catch { return AiResponse.Json(400, Err(400, "bad_audio")); }
+    if (wav.Length < 3244 || wav.Length > 1000000 || Encoding.ASCII.GetString(wav, 0, 4) != "RIFF" || Encoding.ASCII.GetString(wav, 8, 4) != "WAVE")
+      return AiResponse.Json(400, Err(400, "bad_audio"));
+    string boundary = "----planet" + NewToken().Substring(0, 24);
+    var buffer = new MemoryStream();
+    Action<string> add = s => { var b = Encoding.UTF8.GetBytes(s); buffer.Write(b, 0, b.Length); };
+    Action<string, string> field = (name, value) => add("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + value + "\r\n");
+    field("model", SttModel); field("language", "zh"); field("temperature", "0"); field("response_format", "verbose_json");
+    // a style hint only: Taiwanese Traditional Chinese and common command words; no calendar content
+    field("prompt", "以下是臺灣繁體中文的日常對話。小公主，幫我新增行程，把會議改到下週三下午三點，取消聚餐，今天天氣如何？");
+    add("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n");
+    buffer.Write(wav, 0, wav.Length);
+    add("\r\n--" + boundary + "--\r\n");
+    try {
+      var req = GroqRequest("https://api.groq.com/openai/v1/audio/transcriptions", key, 30000);
+      req.ContentType = "multipart/form-data; boundary=" + boundary;
+      var big = new JavaScriptSerializer(); big.MaxJsonLength = 4 * 1024 * 1024;
+      var answer = big.Deserialize<Dictionary<string, object>>(Send(req, buffer.ToArray()));
+      var text = new StringBuilder(); object segs;
+      if (answer != null && answer.TryGetValue("segments", out segs) && segs is ArrayList) {
+        foreach (var item in (ArrayList)segs) {
+          var d = item as Dictionary<string, object>; if (d == null) continue;
+          // Whisper invents sentences on silence: drop segments it marks as probably not speech
+          object ns, lp;
+          if (d.TryGetValue("no_speech_prob", out ns) && d.TryGetValue("avg_logprob", out lp) && Convert.ToDouble(ns) > 0.6 && Convert.ToDouble(lp) < -0.8) continue;
+          text.Append(S(d, "text") ?? "");
+        }
+      } else if (answer != null) text.Append(S(answer, "text") ?? "");
+      string result = text.ToString().Trim(); if (result.Length > 300) result = result.Substring(0, 300);
+      Log("stt.ok");
+      return AiResponse.Json(200, "{\"text\":" + json.Serialize(result) + "}");
+    } catch (System.Net.WebException e) {
+      var res = e.Response as System.Net.HttpWebResponse; int status = res != null ? (int)res.StatusCode : 0;
+      Log("stt.fail " + (status == 0 ? "network" : status.ToString()));
+      return AiResponse.Json(503, Err(503, FailCode(status)));
+    } catch { Log("stt.fail error"); return AiResponse.Json(503, Err(503, "gateway_error")); }
   }
 }
 

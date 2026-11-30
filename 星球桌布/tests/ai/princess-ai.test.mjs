@@ -106,7 +106,7 @@ test('找不到的行程不會亂刪', async () => {
 test('查詢只依真實行程回答，不捏造', async () => {
   const s = fakeService([{ id: 'a', date: '2026-11-27', time: '15:00', title: '簡報' }]), a = ai(s);
   let r = await a.handle('今天有什麼行程');
-  assert.match(r.reply, /1 個行程：11\/27 下午 3:00「簡報」/);
+  assert.match(r.reply, /1 個行程喔：11\/27 下午 3:00「簡報」/);
   r = await a.handle('明天有什麼行程');
   assert.match(r.reply, /沒有行程/);
 });

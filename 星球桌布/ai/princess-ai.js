@@ -7,6 +7,32 @@ import { classify, normalize, describeDate, describeTime, ymd, WEEK_NAME } from 
 export const ACTIONS = ['none', 'calendar_query', 'calendar_add', 'calendar_update', 'calendar_delete'];
 export const EMOTIONS = ['idle', 'blink', 'happy', 'talk', 'shy', 'star', 'sad', 'wow'];
 const pick = (a, r = Math.random) => a[Math.floor(r() * a.length)];
+
+/* 開啟 Groq 時哪些話交給雲端。行事曆的新增、修改、刪除、查詢一律留在本機。 */
+const CHAT_MARK = /多少|幾度|嗎|吗|呢|什麼|什么|怎麼|怎么|如何|為什麼|为什么|哪|誰|谁|推薦|推荐|適合|适合|好不好|要不要|可不可以|會不會|請問|聊|覺得|觉得|幫我查|帮我查|查一下|告訴我|告诉我/;
+const NEEDS_SEARCH = /天氣|天气|氣溫|气温|下雨|降雨|帶傘|带伞|颱風|台风|地震|停班|停課|新聞|新闻|時事|頭條|股價|股市|股票|匯率|汇率|油價|金價|比賽|比分|戰績|賽事|上映|最新|最近|景點|營業|開放時間|票價|上網查|搜尋|搜索|查一下|現在.{0,8}(多少|價)/;
+const LOCAL_FALLBACK = ['greet', 'self_intro', 'feeling', 'story', 'praise', 'thanks', 'bye', 'residents', 'planet'];
+export function goesToCloud(p, text) {
+  const s = String(text);
+  switch (p.intent) {
+    case 'outside_info': case 'unknown': case 'greet': case 'self_intro': case 'feeling': case 'story': case 'praise': case 'thanks': return true;
+    case 'calendar_query': return !!p.weakQuery && (CHAT_MARK.test(s) || NEEDS_SEARCH.test(s));
+    case 'calendar_add': return !!p.looseAdd && CHAT_MARK.test(s);
+    case 'calendar_delete': case 'calendar_update': return !p.date && /怎麼|怎么|如何|為什麼|为什么/.test(s);
+    case 'residents': case 'planet': return !/星球|居民|你家|你那|玫瑰|火山|路燈|路灯|樹苗|树苗|幾隻|几只/.test(s);
+    case 'help': return !/你(會|能|可以)|你会|有什麼功能|使用說明/.test(s);
+    case 'time_now': return /美國|日本|韓國|英國|倫敦|紐約|東京|巴黎|時差/.test(s);
+    case 'mute': case 'dnd_on': return s.length > 10 && CHAT_MARK.test(s);
+    default: return false;
+  }
+}
+// 雲端回覆要唸出來：拿掉標籤、引用記號、網址、排版符號與表情符號
+export function cleanReply(text) {
+  return String(text || '')
+    .replace(/<[^>]*>/g, '').replace(/【[^】]*】|\[\d+\]/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, '')
+    .replace(/[*#|>_~\x60]+/g, '').replace(/\p{Extended_Pictographic}/gu, '')
+    .replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/\s*\n+\s*/g, ' ').trim().slice(0, 600);
+}
 const SPECIES = { fox: '狐狸', sheep: '綿羊', rabbit: '兔子', snake: '小蛇', bird: '小鳥', butterfly: '蝴蝶' };
 
 function newRequestId() {
@@ -49,7 +75,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
   function greeting() {
     const h = now().getHours();
     const part = h < 5 ? '夜深了' : h < 11 ? '早安' : h < 14 ? '午安' : h < 18 ? '午安' : '晚安';
-    return pick([`${part}！我是住在小星球上的小公主，今天想做什麼呢？`, `${part}呀～星球上的大家都很好喔，要不要看看今天的行程？`, `${part}！有什麼我可以幫忙的嗎？`], random);
+    return pick([`${part}唷！我是住在小星球上的小公主，今天想做什麼呢？`, `${part}唷！星球上的大家都很好喔，要不要來看一下今天的行程啊？`, `${part}呀！有什麼事情需要我幫忙嗎？`], random);
   }
   async function residentsReply() {
     let st;
@@ -76,10 +102,10 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     else if (p.date) { from = to = p.date; label = describeDate(p.date); }
     else { const t = ymd(now()); from = t; to = '9999-12-31'; label = '接下來'; }
     const list = cal.events.filter(e => e.date >= from && e.date <= to).sort((a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')));
-    if (!list.length) return R(`${label}沒有行程喔，可以好好休息～`, 'happy', { action: 'calendar_query', events: [] });
+    if (!list.length) return R(`${label}沒有行程耶，可以好好休息一下喔～`, 'happy', { action: 'calendar_query', events: [] });
     const shown = list.slice(0, 5).map(shortLine).join('、');
     const more = list.length > 5 ? `，還有另外 ${list.length - 5} 個` : '';
-    return R(`${label}有 ${list.length} 個行程：${shown}${more}。`, 'talk', { action: 'calendar_query', events: list });
+    return R(`${label}有 ${list.length} 個行程喔：${shown}${more}。`, 'talk', { action: 'calendar_query', events: list });
   }
   async function proposeOp(op, event, extraNote = '') {
     const requestId = newRequestId();
@@ -90,7 +116,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     ask = null;
     const verb = op === 'add' ? '記下' : op === 'update' ? '改成' : '刪除';
     const summary = op === 'delete' ? `刪除 ${eventLine(event)}` : `${verb} ${eventLine(event)}`;
-    return R(`${extraNote}要${summary}嗎？請說「好」或按「確認」。`, 'talk', { action: 'calendar_' + op, event, confirm: { requestId, summary } });
+    return R(`${extraNote}要幫你${summary}嗎？跟我說「好」，或是按「確認」就可以囉。`, 'talk', { action: 'calendar_' + op, event, confirm: { requestId, summary } });
   }
   async function addFlow(draft) {
     if (draft.issues?.includes('invalid_date')) { clear(); return R('這個日期不存在喔，可以再說一次是哪一天嗎？', 'wow'); }
@@ -140,7 +166,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     try {
       await api.commit({ requestId: p.requestId, confirmToken: p.token });
     } catch (e) { return R(`沒有成功：${e.message || '本機服務沒有回應'}。行程沒有被修改。`, 'sad'); }
-    const done = p.op === 'add' ? '記好了' : p.op === 'update' ? '改好了' : '刪掉了';
+    const done = p.op === 'add' ? '記好囉' : p.op === 'update' ? '改好囉' : '刪掉囉';
     return R(`${done}！${eventLine(p.event)}。`, 'happy', { gesture: p.op === 'add' ? 'thumb' : '', action: 'calendar_' + p.op, event: p.event, committed: true });
   }
 
@@ -171,18 +197,36 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
   }
 
   /* ---------- L2 / L3（只負責聊天文字，沒有任何操作權） ---------- */
-  function sanitize(text) {
-    return String(text || '').replace(/<[^>]*>/g, '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, 300);
-  }
+  async function currentMode() { try { return await api.mode(); } catch { return { mode: 'official' }; } }
   async function generative(text) {
-    let m; try { m = await api.mode(); } catch { m = { mode: 'official' }; }
+    const m = await currentMode();
     if (m.mode === 'device' && m.device && api.device) {
-      try { const r = sanitize(await api.device(text)); if (r) return R(r, 'talk', { source: 'L2' }); } catch { /* 失敗回到 L1 */ }
-    }
-    if (m.mode === 'personal' && m.cloud && api.cloud) {
-      try { const r = sanitize(await api.cloud(text)); if (r) return R(r, 'talk', { source: 'L3' }); } catch { /* 失敗回到 L1 */ }
+      try { const r = cleanReply(await api.device(text)); if (r) return R(r, 'talk', { source: 'L2' }); } catch { /* 失敗回到 L1 */ }
     }
     return null;
+  }
+
+  // 雲端聊天的上下文：只放「聊天」的來回，行事曆內容永遠不放進來；閒置 10 分鐘就丟掉
+  let chat = [], chatAt = 0, lastSearch = false;
+  const forgetChat = () => { chat = []; lastSearch = false; };
+  const CLOUD_ERROR = {
+    rate_limited: '我問得太快了，Groq 要我休息一下，大概一分鐘後再問我一次好嗎？',
+    offline: '我現在連不上網路耶，等一下再試試看。行程的事情我還是可以幫你喔。',
+    bad_key: 'Groq 金鑰好像不能用了，請到管理視窗的「對話」重新貼上金鑰喔。',
+    model_unavailable: 'Groq 現在沒有我需要的模型，可能需要更新程式喔。',
+    cloud_disabled: 'Groq AI 目前沒有開啟喔。'
+  };
+  async function cloudReply(text) {
+    const t = now().getTime();
+    if (t - chatAt > 10 * 60e3) forgetChat();
+    // 需要最新資料才上網搜尋；剛問完天氣又只回一個地名這類追問，沿用上一次的搜尋
+    const search = NEEDS_SEARCH.test(text) || (lastSearch && text.length <= 12 && /呢[？?]?$|^那|明天|後天|週末|[縣市區][？?]?$/.test(text));
+    try {
+      const reply = cleanReply(await api.cloud(text, { search, history: chat.slice(-8) }));
+      if (!reply) throw new Error('gateway_error');
+      chat = [...chat, { role: 'user', content: text }, { role: 'assistant', content: reply }].slice(-8); chatAt = t; lastSearch = search;
+      return R(reply, 'talk', { source: 'L3', searched: search });
+    } catch (e) { return { failed: CLOUD_ERROR[e.code || e.message] || '雲端現在沒有回應，等一下再問我一次好嗎？' }; }
   }
 
   /* ---------- 主入口 ---------- */
@@ -192,7 +236,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     if (p.intent === 'empty') return R('我在聽喔，想跟我說什麼呢？', 'happy');
     if (pending) {
       if (p.intent === 'confirm_yes') return commitPending();
-      if (p.intent === 'confirm_no') { const op = pending.op; clear(); return R(op === 'add' ? '好，那就先不記。' : '好，保持原樣不修改。', 'happy'); }
+      if (p.intent === 'confirm_no') { const op = pending.op; clear(); return R(op === 'add' ? '好喔，那就先不記囉。' : '好喔，那就保持原樣不改囉。', 'happy'); }
       pending = null;     // 換了話題：放棄這次確認，不寫入
     }
     if (ask) {
@@ -200,6 +244,15 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
       const fresh = ask.kind !== 'title' && ((p.intent === 'calendar_add' && p.title) || p.intent === 'calendar_update' || p.intent === 'calendar_delete');
       if (fresh) ask = null;
       else { const r = await continueAsk(text, p); if (r) return r; }
+    }
+    if (goesToCloud(p, text)) {
+      const m = await currentMode();
+      if (m.mode === 'personal' && m.cloud && api.cloud) {
+        const r = await cloudReply(text);
+        if (!r.failed) return r;
+        // 雲端失敗：有本機回答的話題照本機回答；其他的照實說明原因，不假裝知道答案
+        if (!LOCAL_FALLBACK.includes(p.intent)) return R(r.failed, 'sad');
+      }
     }
     switch (p.intent) {
       case 'calendar_add': return addFlow(p);
@@ -214,8 +267,8 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
       case 'time_now': { const d = now(); return R(`現在是${describeTime(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`)}。`, 'talk'); }
       case 'date_today': return R(`今天是 ${describeDate(ymd(now()))}。`, 'talk');
       case 'help': return R(HELP, 'happy');
-      case 'thanks': return R(pick(['不客氣！能幫上忙我很開心～', '嘿嘿，不用謝啦！'], random), 'shy');
-      case 'bye': return R(pick(['掰掰～我會在星球上等你！', '好，晚點見喔！'], random), 'happy', { gesture: 'wave' });
+      case 'thanks': return R(pick(['不會啦！能幫上忙我很開心耶～', '嘿嘿，不用客氣啦！'], random), 'shy');
+      case 'bye': return R(pick(['掰掰～我在星球上等你喔！', '好喔，晚點見啦！'], random), 'happy', { gesture: 'wave' });
       case 'mute': muted = true; return R('好，我先不出聲，改用文字陪你。', 'shy', { muted: true });
       case 'unmute': muted = false; return R('我又可以說話囉！', 'happy', { muted: false });
       case 'dnd_on': dnd = true; return R('好，我不會主動打擾你，有事再叫我。', 'shy', { dnd: true });
@@ -223,11 +276,11 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
       case 'feeling': return R(pick(['我今天很好！看到你來就更開心了。辛苦了，要不要喝口水休息一下？', '累了就休息一下吧，星球上的玫瑰也在陪你喔。'], random), 'shy');
       case 'story': return R(pick(['昨晚有一顆流星掉到火山旁邊，狐狸跑去看，結果只撿到一顆亮亮的小石頭，牠開心了一整天！', '有一隻小鳥每天早上都會停在我的頭上唱歌，我都不敢亂動，怕牠飛走～'], random), 'star', { gesture: 'stars' });
       case 'praise': return R(pick(['被你這樣說，我會害羞啦……', '嘿嘿，謝謝你！'], random), 'shy');
-      case 'outside_info': return R('我住在離線的小星球上，看不到天氣、新聞這些外面的資訊，抱歉喔。不過我可以幫你看行程！', 'sad');
+      case 'outside_info': return R('我現在是離線模式，看不到天氣和新聞耶。到管理視窗的「對話」開啟 Groq AI，我就可以幫你上網查囉！行程的事現在就能幫你看喔。', 'sad');
     }
     const g = await generative(text);
     if (g) return g;
-    return R(`我還聽不太懂這句話……${pick(['可以問我行程，或是星球上有哪些居民喔。', '要不要試試「明天有什麼行程」？'], random)}`, 'wow');
+    return R(`欸，我還聽不太懂這句話耶……${pick(['可以問我行程，或是星球上有哪些居民喔。', '要不要試試看「明天有什麼行程」？'], random)}`, 'wow');
   }
 
   /* 主動問候：預設冷卻 15 分鐘、每小時最多 2 次；勿擾時不問候 */
@@ -244,7 +297,8 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
   return {
     handle, proactiveGreeting,
     confirm: () => pending ? commitPending() : Promise.resolve(R('現在沒有需要確認的事情喔。')),
-    cancel: () => { const had = !!pending; clear(); return R(had ? '好，已經取消，行程沒有變動。' : '好的。', 'happy'); },
+    cancel: () => { const had = !!pending; clear(); return R(had ? '好喔，已經取消了，行程沒有變動。' : '好的喔。', 'happy'); },
+    forgetChat,
     get pending() { return pending ? { ...pending, token: undefined } : null; },
     get muted() { return muted; }, set muted(v) { muted = !!v; },
     get dnd() { return dnd; }, set dnd(v) { dnd = !!v; }

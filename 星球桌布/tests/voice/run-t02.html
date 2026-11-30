@@ -16,10 +16,12 @@
 import { SENTENCES as MAIN } from '../ai/sentences.mjs';
 import { HOLDOUT } from '../ai/sentences-holdout.mjs';
 import { HOLDOUT2 } from '../ai/sentences-holdout2.mjs';
-const SETS = { main: [MAIN, '16k/'], holdout: [HOLDOUT, '16k-holdout/'], holdout2: [HOLDOUT2, '16k-holdout2/'] };
+import { HOLDOUT3 } from '../ai/sentences-holdout3.mjs';
+const SETS = { main: [MAIN, '16k/'], holdout: [HOLDOUT, '16k-holdout/'], holdout2: [HOLDOUT2, '16k-holdout2/'], holdout3: [HOLDOUT3, '16k-holdout3/'] };
 const SET = SETS[new URLSearchParams(location.search).get('set')] ? new URLSearchParams(location.search).get('set') : 'main';
 const [SENTENCES, DIR] = SETS[SET];
-import { classify } from '../../ai/local-intent.js';
+import { classify, correctAsr } from '../../ai/local-intent.js';
+const CORRECT = new URLSearchParams(location.search).get('correct') !== '0';
 import { Converter } from '../../ai/lib/opencc-cn2t.js';
 const conv = Converter({ from: 'cn', to: 'twp' });
 const NOW = new Date(2026, 10, 27, 10, 0);   // 與 T03 相同的基準時間（日期解析不影響意圖類別）
@@ -45,17 +47,16 @@ const loadMs = Math.round(performance.now() - t0);
 async function recognize(samples) {
   const r = new model.KaldiRecognizer(16000);
   const parts = [];
-  let finalDone;
+  let finalDone, quiet, finalAsked = false;
   const final = new Promise(ok => finalDone = ok);
-  let finalAsked = false;
-  r.on('result', m => { if (m.result.text) parts.push(m.result.text); if (finalAsked) finalDone(); });
+  r.on('result', m => { if (m.result.text) parts.push(m.result.text); if (finalAsked) { clearTimeout(quiet); quiet = setTimeout(finalDone, 1200); } });
   const pad = new Float32Array(16000 * 0.6);
   const all = new Float32Array(samples.length + pad.length); all.set(samples);
   for (let i = 0; i < all.length; i += 4096) r.acceptWaveformFloat(all.subarray(i, i + 4096), 16000);
-  finalAsked = true; r.retrieveFinalResult();
-  await Promise.race([final, new Promise(ok => setTimeout(ok, 8000))]);
+  finalAsked = true; r.retrieveFinalResult(); quiet = setTimeout(finalDone, 6000);
+  await Promise.race([final, new Promise(ok => setTimeout(ok, 15000))]);
   r.remove();
-  return conv(parts.join(' ').replace(/(?<=[㐀-鿿])\s+(?=[㐀-鿿])/g, '').trim());
+  return conv(parts.join(' ').replace(/(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, '').trim());
 }
 const rows = [], tb = document.querySelector('tbody');
 const voices = ['hanhan', 'yating', 'zhiwei'];
@@ -64,12 +65,14 @@ for (const kind of ['clean', 'noisy']) for (const v of voices) for (let i = 0; i
   st.textContent = `辨識中 ${rows.length + 1} / ${SENTENCES.length * voices.length * 2}：${name}`;
   const samples = pcm(await (await fetch(DIR + name)).arrayBuffer());
   const s0 = performance.now();
-  const hyp = await recognize(samples);
+  const raw = await recognize(samples);
+  const hyp = CORRECT ? correctAsr(raw) : raw;
   const ms = Math.round(performance.now() - s0);
   const [ref, want] = SENTENCES[i];
   const c = cer(norm(ref), norm(hyp));
   const got = classify(hyp, { now: NOW }).intent;
-  rows.push({ name, kind, voice: v, ref, hyp, edits: c.edits, len: c.len, want, got, ok: got === want, ms, sec: samples.length / 16000 });
+  const rawGot = classify(raw, { now: NOW }).intent, rawEdits = cer(norm(ref), norm(raw)).edits;
+  rows.push({ name, kind, voice: v, ref, raw, rawOk: rawGot === want, rawEdits, hyp, edits: c.edits, len: c.len, want, got, ok: got === want, ms, sec: samples.length / 16000 });
   const tr = document.createElement('tr'); if (got !== want) tr.className = 'bad';
   for (const t of [name, ref, hyp, (c.edits / c.len * 100).toFixed(0) + '%', want, got]) { const td = document.createElement('td'); td.textContent = t; tr.append(td); }
   tb.append(tr);
@@ -83,6 +86,7 @@ for (const kind of ['clean', 'noisy', 'all']) {
     intentErrors: rs.filter(r => !r.ok).length, avgRecognizeMs: Math.round(rs.reduce((a, r) => a + r.ms, 0) / rs.length),
     realTimeFactor: +(rs.reduce((a, r) => a + r.ms / 1000, 0) / rs.reduce((a, r) => a + r.sec, 0)).toFixed(3) };
 }
+sum.rawNoCorrection = { CER: +(rows.reduce((a, r) => a + r.rawEdits, 0) / rows.reduce((a, r) => a + r.len, 0) * 100).toFixed(2), intentAccuracy: +(rows.filter(r => r.rawOk).length / rows.length * 100).toFixed(2) };
 sum.modelLoadMs = loadMs;
 for (const v of voices) sum[v] = { intentAccuracy: +(rows.filter(r => r.voice === v && r.ok).length / rows.filter(r => r.voice === v).length * 100).toFixed(2) };
 window.__t02 = { set: SET, summary: sum, rows };

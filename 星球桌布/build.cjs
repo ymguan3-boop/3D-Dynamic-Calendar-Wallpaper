@@ -6,7 +6,7 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const root = __dirname;
-const LIMIT = 100000000;   // 指令書：完整 AI Lite ZIP ≤ 100,000,000 bytes
+const LIMIT = 120000000;   // 原指令書為 100,000,000 bytes；加入可愛聲線後，使用者於 2026-11-27 同意放寬為 120,000,000 bytes
 
 const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 const sha = buf => crypto.createHash('sha256').update(buf).digest('hex');
@@ -27,6 +27,10 @@ const AI_FILES = [
   { file: 'ai/lib/local-intent.js', from: 'ai/local-intent.js' },
   { file: 'ai/lib/vosk.js', from: 'ai/lib/vosk.js' },
   { file: 'ai/lib/opencc-cn2t.js', from: 'ai/lib/opencc-cn2t.js' },
+  ...['tts-worker.js', 'tts-frontend.js', 'pinyin-pro.mjs', 'ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']
+    .map(f => ({ file: 'ai/lib/' + f, from: 'ai/lib/' + f })),
+  { file: 'ai/models/primetts_v2_xinran_fp16.onnx', from: 'ai/models/primetts_v2_xinran_fp16.onnx',
+    missing: '找不到聲音模型，請先執行 node tools/fetch-ai-model.cjs' },
   { file: 'ai/models/vosk-model-small-cn-0.22.tar.gz', from: 'ai/models/vosk-model-small-cn-0.22.tar.gz',
     missing: '找不到語音模型，請先執行 node tools/fetch-ai-model.cjs' },
 ];
@@ -36,6 +40,12 @@ const SBOM = [
     note: '內含 Vosk / Kaldi（Apache-2.0）與 OpenFST（Apache-2.0）的 WebAssembly 版本，以及 uuid（MIT）', ai: true },
   { name: 'vosk-model-small-cn-0.22', version: '0.22', license: 'Apache-2.0', files: ['ai/models/vosk-model-small-cn-0.22.tar.gz'],
     url: 'https://alphacephei.com/vosk/models', note: '官方 zip（SHA-256 3af8b0e7…14ba）重新打包為 tar.gz，內容未修改', ai: true },
+  { name: 'primetts-v2-xinran', version: '7c47a461', license: 'Apache-2.0', files: ['ai/models/primetts_v2_xinran_fp16.onnx'],
+    url: 'https://huggingface.co/Luigi/PrimeTTS', note: '小公主可愛聲的聲音模型（AI 合成語音），檔案未修改', ai: true, data: true },
+  { name: 'onnxruntime-web', version: '1.31.1', license: 'MIT', files: ['ai/lib/ort.wasm.min.mjs', 'ai/lib/ort-wasm-simd-threaded.mjs', 'ai/lib/ort-wasm-simd-threaded.wasm'],
+    url: 'https://github.com/microsoft/onnxruntime', note: '在瀏覽器內執行聲音模型（WebAssembly）', ai: true },
+  { name: 'pinyin-pro', version: '3.29.5', license: 'MIT', files: ['ai/lib/pinyin-pro.mjs'], url: 'https://github.com/zh-lx/pinyin-pro',
+    note: '查詢中文讀音；包成 ES module，程式碼未修改', ai: true },
   { name: 'opencc-js', version: '1.4.2', license: 'MIT AND Apache-2.0', files: ['ai/lib/opencc-cn2t.js'], url: 'https://github.com/nk2028/opencc-js',
     note: '程式 MIT；字典來自 OpenCC（Apache-2.0）。用於把辨識結果轉成臺灣繁體', ai: true },
 ];
@@ -96,7 +106,7 @@ function build(name, withAi) {
   fs.writeFileSync(path.join(out, 'SBOM.json'), JSON.stringify({
     bomFormat: 'CycloneDX', specVersion: '1.5', version: 1,
     metadata: { component: { type: 'application', name: withAi ? '小公主 AI Lite（星球桌布）' : '星球桌布', author: '官毅明' } },
-    components: comps.map(c => ({ type: c.name.startsWith('vosk-model') ? 'data' : 'library', name: c.name, version: c.version,
+    components: comps.map(c => ({ type: c.data || c.name.startsWith('vosk-model') ? 'data' : 'library', name: c.name, version: c.version,
       licenses: [{ expression: c.license }], externalReferences: [{ type: 'website', url: c.url }], description: c.note || '',
       properties: c.files.map(f => ({ name: 'file', value: f })) }))
   }, null, 2));
@@ -115,7 +125,8 @@ function readme(withAi) {
     ...(withAi ? [
       '  ・按 Ctrl+Alt+P（可在管理視窗修改）或開始功能表「和小公主說話」開啟對話視窗，',
       '    可以打字或按住麥克風說話。查詢、新增、修改、刪除行程都會先請你確認才寫入。',
-      '  ・語音辨識（Vosk）與語音合成（Windows 本機臺灣中文聲線）預設都在本機執行。Groq AI 需設定個人金鑰並啟用，可另選 Edge 線上自然女聲。',
+      '  ・本機模式的語音辨識（Vosk）與小公主可愛聲（AI 合成語音）都在這台電腦上執行，不連網路、不需金鑰。',
+      '  ・可選擇開啟 Groq AI（需自己的金鑰與網路）：能聊天、上網查天氣和新聞；另外勾選後也能用 Groq 辨識語音。',
     ] : []),
     '',
     '停止 / 解除安裝 / 還原上一版：開始功能表 →「星球桌布」，或執行安裝資料夾裡的 rollback.ps1。',

@@ -12,11 +12,23 @@ const root = path.join(__dirname, '..');
 const outDir = path.join(root, 'ai', 'models');
 const work = path.join(root, 'dist', 'model-work');
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
+// 小公主可愛聲的聲音模型（Apache-2.0），固定版本並驗證 SHA-256
+const TTS = { file: 'primetts_v2_xinran_fp16.onnx', sha256: 'c1a74c44a8a0ac61d0d3dfb5e2df1943cfb9eb7dbbc03dec0637577383bd1efc',
+  url: 'https://huggingface.co/Luigi/PrimeTTS/resolve/7c47a46121d7006b2fc3cf7c49349fe5a86a9c5d/v2_mbistft_16k/primetts_v2_xinran_fp16.onnx' };
+async function fetchVoice() {
+  const file = path.join(outDir, TTS.file);
+  if (fs.existsSync(file) && sha(fs.readFileSync(file)) === TTS.sha256) return console.log(file, '已存在，SHA-256 相符');
+  fs.mkdirSync(outDir, { recursive: true });
+  console.log('downloading', TTS.url);
+  await download(TTS.url, file);
+  if (sha(fs.readFileSync(file)) !== TTS.sha256) { fs.rmSync(file); throw new Error('SHA-256 mismatch for ' + TTS.file); }
+  console.log(file, fs.statSync(file).size, 'bytes');
+}
 
 function download(url, file) {
   return new Promise((ok, bad) => {
     https.get(url, res => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) return download(res.headers.location, file).then(ok, bad);
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) return download(new global.URL(res.headers.location, url).href, file).then(ok, bad);
       if (res.statusCode !== 200) return bad(new Error('HTTP ' + res.statusCode));
       const out = fs.createWriteStream(file); res.pipe(out); out.on('finish', () => out.close(ok)); out.on('error', bad);
     }).on('error', bad);
@@ -59,6 +71,7 @@ function makeTar(entries) {
 }
 
 (async () => {
+  await fetchVoice();
   fs.rmSync(work, { recursive: true, force: true }); fs.mkdirSync(work, { recursive: true });
   let zip = process.argv[2];
   if (!zip) { zip = path.join(work, NAME + '.zip'); console.log('downloading', URL); await download(URL, zip); }

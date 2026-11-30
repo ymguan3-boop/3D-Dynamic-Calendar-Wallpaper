@@ -16,9 +16,9 @@
 | 方法 | 只接受 GET、POST |
 | 工作階段金鑰 | `/data`、`/manager-*`、`/ai/*` 都需要 `X-Planet-Session`。金鑰每次啟動隨機產生（192 位元），只嵌在本機頁面裡，比對採固定時間 |
 | CORS | 除了 `/ping`（內容只有 `ok`）以外，所有回應都不帶 `Access-Control-Allow-Origin` |
-| 內容大小 | AI 介面 16 KB；資料同步 2 MB |
+| 內容大小 | AI 介面 16 KB（語音辨識 `/ai/transcribe` 1.5 MB）；資料同步 2 MB |
 | 回應標頭 | CSP（`connect-src 'self'`、`frame-ancestors 'none'`、`object-src 'none'`）、`X-Frame-Options: DENY`、`nosniff`、`Referrer-Policy: no-referrer` |
-| 靜態檔 | 只提供 `/ai/lib/`、`/ai/models/` 下的白名單副檔名（js、wasm、gz、json），不允許路徑穿越 |
+| 靜態檔 | 只提供 `/ai/lib/`、`/ai/models/` 下的白名單副檔名（js、mjs、wasm、gz、json、onnx），不允許路徑穿越 |
 
 ## 行事曆寫入（提案 → 確認 → 單一寫入者）
 1. 對話頁送出提案（`/ai/calendar/propose`）。服務會驗證以下項目，通過後回傳 2 分鐘內有效的一次性確認權杖：
@@ -43,8 +43,11 @@
 
 ## 語音
 - 點擊公主、按語音快捷鍵或管理頁的「開啟語音對話」後開始免按錄音，也可以按住麥克風或空白鍵錄音，單段最長 30 秒，按 Esc 可以取消。
-- 格式為 16 kHz 單聲道，只在記憶體中交給 Vosk（WebAssembly）辨識，不寫入磁碟，也不上傳。播放語音時會先停止錄音，避免收到自己的聲音。
-- 本機模式使用 `localService === true` 的臺灣中文聲線。Groq 模式可另外同意使用 Edge 線上自然聲線，朗讀文字會送往 Microsoft。沒有本機聲線時改用文字回答。
+- 格式為 16 kHz 單聲道，只放在記憶體，不寫入磁碟。本機辨識用 Vosk（WebAssembly），不上傳。播放語音時會先停止錄音，避免收到自己的聲音。
+- **Groq 語音辨識（預設關閉）**：只有在 Groq AI 模式、使用者在管理視窗另外勾選並確認、且原則允許時，錄音才會傳到 Groq（`/ai/transcribe`）。服務端會拒絕沒有帶同意旗標的開啟要求。幾乎沒有聲音的錄音不會送出。Groq 辨識失敗時改用本機辨識。
+- 預設聲線是「小公主可愛聲」：PrimeTTS 模型以 WebAssembly 在本機合成，朗讀文字不離開電腦。閒置 5 分鐘釋放記憶體。
+- 也可改用 Windows 本機聲線。**「臺灣自然女聲（線上）」是 Edge 的線上聲線：只要原則沒有鎖定本機模式或停用雲端，在本機模式也能選用（選用時會先確認），朗讀文字（可能含行程名稱）會送往 Microsoft。** 公務電腦請勿使用，或以 `LockOfficialMode` 鎖定。
+- 對話視窗的 Edge 設定檔加上 `--autoplay-policy=no-user-gesture-required`，讓合成語音可以自動播放；只影響本程式的專用設定檔。
 - 語音模型閒置 20 分鐘後釋放記憶體。
 
 ## 組織原則（登錄機碼）
@@ -55,7 +58,15 @@
 | `LockOfficialMode` | DWORD | 0 | 1 = 鎖定公務模式（只用本機 L1），不能切換到其他模式 |
 | `AllowCloudAI` | DWORD | 1 | 0 禁用 Groq，1 允許使用者儲存金鑰並自行同意啟用 |
 
-預設使用本機模式。Groq AI 僅將需要雲端回答的當次問句傳送至 Groq 官方 HTTPS 端點。API 金鑰用 Windows DPAPI CurrentUser 加密儲存於 groq-key.dat，狀態介面只回傳是否已設定。行程操作在本機處理。
+預設使用本機模式。API 金鑰用 Windows DPAPI CurrentUser 加密儲存於 groq-key.dat，狀態介面只回傳是否已設定。
+
+## Groq AI 模式送出的資料
+- **聊天**：當次問句、最近最多 8 則「聊天」來回（閒置 10 分鐘丟棄）、使用者自行填寫的所在地、電腦目前日期時間。**行事曆內容與行程指令不會送出，也不會放進聊天上下文。**
+- **天氣、新聞等即時問題**：模型使用 Groq 的內建網路搜尋（`browser_search`）。查到的內容可能有錯，畫面會標示「有上網查詢，內容請自行查證」。
+- **語音辨識**：只在另外開啟時送出錄音（見上一節）。附帶一段固定的提示詞（臺灣繁體中文與常用指令詞），不含行事曆內容。
+- 雲端回覆只用來顯示和朗讀。用戶端會清除標籤、網址和引用記號；雲端沒有任何行事曆或系統操作權。
+- 免費方案有次數限制（官方文件：聊天每分鐘 30 次、每日 1,000 次、每分鐘 8,000 tokens；語音辨識每分鐘 20 次）。超過時改用備援模型或請使用者稍後再問。
+- `ai/cloud-gateway/` 的 Cloudflare Worker 是早期的選用方案，目前版本沒有使用。
 
 ## 防毒軟體
 本程式不會停用或規避防毒軟體。Trend Micro Apex One 等端點防護可能把「隱藏視窗執行 PowerShell」「本機編譯 exe」「開機自動執行」判定為可疑，請由資訊單位評估後再允許。

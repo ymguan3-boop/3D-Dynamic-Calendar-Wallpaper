@@ -45,11 +45,14 @@ function aiWith(cloud) {
     }
   });
 }
-test('用戶端：雲端 429／離線時退回本機回答，不假造雲端答案', async () => {
+test('用戶端：雲端 429／離線時由本機說明原因，不假造雲端答案', async () => {
   for (const fail of [new Error('rate_limited'), new Error('offline')]) {
     const r = await aiWith(async () => { throw fail; }).handle('你最喜歡什麼顏色');
     assert.equal(r.source, 'L1');
-    assert.match(r.reply, /聽不太懂/);
+    assert.match(r.reply, fail.message === 'rate_limited' ? /休息一下/ : /連不上網路/);
+    const greet = await aiWith(async () => { throw fail; }).handle('你好');
+    assert.equal(greet.source, 'L1');
+    assert.match(greet.reply, /小公主|幫忙/);          // 有本機回答的話題照本機回答
   }
 });
 test('用戶端：雲端回答被清除標籤、限制長度，而且行事曆仍走本機確認流程', async () => {
@@ -57,7 +60,7 @@ test('用戶端：雲端回答被清除標籤、限制長度，而且行事曆�
   const r = await ai.handle('你最喜歡什麼顏色');
   assert.equal(r.source, 'L3');
   assert.ok(!r.reply.includes('<'));
-  assert.ok(r.reply.length <= 300);
+  assert.ok(r.reply.length <= 600);
   let cloudCalled = false;
   const ai2 = aiWith(async () => { cloudCalled = true; return '已經幫你新增'; });
   const r2 = await ai2.handle('今天有什麼行程');

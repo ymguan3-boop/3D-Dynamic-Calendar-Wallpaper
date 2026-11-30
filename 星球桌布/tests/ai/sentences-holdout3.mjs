@@ -1,0 +1,23 @@
+// T02 第三組保留測試集：在同音校正規則與新錄音流程寫好之後、第一次辨識之前寫下，沒有用來調整任何規則。
+export const HOLDOUT3 = [
+  ['把週四的簡報改到下週二早上十點', 'calendar_update'],
+  ['把今天晚上的運動延到明天晚上', 'calendar_update'],
+  ['幫我把拜訪客戶移到十二月八號', 'calendar_update'],
+  ['下週五晚上七點跟家人吃飯', 'calendar_add'],
+  ['提醒我後天早上繳停車費', 'calendar_add'],
+  ['十二月十二號上午九點健康檢查', 'calendar_add'],
+  ['幫我記下週一下午四點開檢討會', 'calendar_add'],
+  ['明天晚上有什麼行程', 'calendar_query'],
+  ['下禮拜有哪些行程', 'calendar_query'],
+  ['週末有安排嗎', 'calendar_query'],
+  ['取消後天的健康檢查', 'calendar_delete'],
+  ['把下週五的聚餐刪掉', 'calendar_delete'],
+  ['請問現在幾點', 'time_now'],
+  ['今天星期幾', 'date_today'],
+  ['哈囉你好', 'greet'],
+  ['你叫什麼名字', 'self_intro'],
+  ['星球上有幾隻綿羊', 'residents'],
+  ['今天會不會下雨', 'outside_info'],
+  ['謝謝你幫我', 'thanks'],
+  ['先這樣掰掰', 'bye'],
+];

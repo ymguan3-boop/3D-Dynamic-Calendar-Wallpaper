@@ -1,0 +1,3 @@
+PrimeTTS v2 (Xinran) - https://huggingface.co/Luigi/PrimeTTS (revision 7c47a461) - Apache-2.0
+File: v2_mbistft_16k/primetts_v2_xinran_fp16.onnx (unmodified). The audio it produces is AI-generated speech.
+Full license text: Apache-2.0.txt in this folder.
