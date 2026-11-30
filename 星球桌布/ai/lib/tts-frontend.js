@@ -93,15 +93,42 @@ export function normalize(text) {
 const LETTER = { A: 'EY1', B: 'B IY1', C: 'S IY1', D: 'D IY1', E: 'IY1', F: 'EH1 F', G: 'JH IY1', H: 'EY1 CH', I: 'AY1', J: 'JH EY1', K: 'K EY1',
   L: 'EH1 L', M: 'EH1 M', N: 'EH1 N', O: 'OW1', P: 'P IY1', Q: 'K Y UW1', R: 'AA1 R', S: 'EH1 S', T: 'T IY1', U: 'Y UW1', V: 'V IY1',
   W: 'D AH1 B AH0 L Y UW0', X: 'EH1 K S', Y: 'W AY1', Z: 'Z IY1' };
+// 常見英文詞（臺灣日常會講的品牌與電腦用語）：整個字唸，發音取自 CMU 發音字典的 ARPAbet 標記
+const WORDS = {
+  email: 'IY1 M EY2 L', mail: 'M EY1 L', excel: 'EH1 K S AH0 L', line: 'L AY1 N', word: 'W ER1 D', powerpoint: 'P AW1 ER0 P OY2 N T',
+  outlook: 'AW1 T L UH2 K', teams: 'T IY1 M Z', zoom: 'Z UW1 M', google: 'G UW1 G AH0 L', gmail: 'JH IY1 M EY2 L', youtube: 'Y UW1 T UW2 B',
+  facebook: 'F EY1 S B UH2 K', instagram: 'IH1 N S T AH0 G R AE2 M', wifi: 'W AY1 F AY2', app: 'AE1 P', apps: 'AE1 P S', iphone: 'AY1 F OW2 N',
+  ipad: 'AY1 P AE2 D', android: 'AE1 N D R OY2 D', windows: 'W IH1 N D OW0 Z', chrome: 'K R OW1 M', edge: 'EH1 JH', groq: 'G R AA1 K',
+  ok: 'OW2 K EY1', okay: 'OW2 K EY1', hello: 'HH AH0 L OW1', hi: 'HH AY1', bye: 'B AY1', thanks: 'TH AE1 NG K S', thank: 'TH AE1 NG K',
+  you: 'Y UW1', yes: 'Y EH1 S', no: 'N OW1', sorry: 'S AA1 R IY0', party: 'P AA1 R T IY0', meeting: 'M IY1 T IH0 NG',
+  online: 'AO1 N L AY2 N', offline: 'AO1 F L AY2 N', file: 'F AY1 L',
+};
 
 export function toIds(text) {
   const spoken = normalize(text);
   const items = pinyin(spoken, { type: 'all', toneType: 'num', toneSandhi: false, traditional: true, nonZh: 'spaced' });
   const phones = [], tones = [], langs = [], unknown = [];
   const push = (p, t, l) => { phones.push(p); tones.push(t); langs.push(l); };
-  items.forEach((it, i) => {
+  // 相鄰的非中文片段先接起來，英文單字才不會被切斷
+  const merged = [];
+  for (const it of items) { const last = merged[merged.length - 1]; if (!it.isZh && last && !last.isZh) last.origin += it.origin; else merged.push({ ...it }); }
+  merged.forEach((it, i, items) => {
     const ch = it.origin;
-    if (it.isZh) {
+    if (!it.isZh) {
+      for (const tok of ch.match(/[A-Za-z]+|[\s\S]/g) || []) {
+        if (/^[A-Za-z]+$/.test(tok)) {
+          // 一般英文詞整個字唸（Email、Excel、LINE）；字典沒有的全大寫縮寫（AI、GDP）才逐字母拼
+          const word = WORDS[tok.toLowerCase()];
+          const seq = word ? word.split(' ') : [...tok].flatMap(c => LETTER[c.toUpperCase()].split(' '));
+          for (const a of seq) { const m = a.match(/^([A-Z]+)(\d?)$/); push(m[1], Number(m[2] || 0), 1); }
+          push('SP', 0, 1);
+        } else if (ID.has(tok)) push(tok, 0, 0);
+        else if (/\s/.test(tok)) { if (phones.length && phones[phones.length - 1] !== 'SP') push('SP', 0, 0); }
+        else unknown.push(tok);
+      }
+      return;
+    }
+    {
       let py = it.pinyin;
       if (ch === '和' && !/和平|和氣|溫和|和諧/.test(spoken)) py = 'han4';
       if (PARTICLE[ch]) py = PARTICLE[ch];
@@ -109,12 +136,6 @@ export function toIds(text) {
         py = pinyin(ch, { toneType: 'num', toneSandhi: false, traditional: true });   // 不套用中國式輕聲
       const z = zhuyin(py);
       if (z) z.units.forEach(u => push(u, z.tone, 0)); else unknown.push(ch);
-    } else for (const c of ch) {
-      if (/[A-Za-z]/.test(c)) for (const a of LETTER[c.toUpperCase()].split(' ')) {
-        const m = a.match(/^([A-Z]+)(\d?)$/); push(m[1], Number(m[2] || 0), 1);
-      } else if (ID.has(c)) push(c, 0, 0);
-      else if (/\s/.test(c)) { if (phones.length && phones[phones.length - 1] !== 'SP') push('SP', 0, 0); }
-      else unknown.push(c);
     }
   });
   // 模型要求每個符號之間插入 blank（0）
