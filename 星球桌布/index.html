@@ -322,8 +322,8 @@ function heightAt(d) {
     const a = angTo(d, CASTLE_DIR);
     const k = smooth(.27, .2, a); h += (R + .03 - h) * k;                         // 城堡平台
     const m = smooth(.255, .29, a) * smooth(.385, .35, a); h += (R - .13 - h) * m;  // 護城河
-    const w = smooth(.3, .17, angTo(d, SWAMP_DIR));                                // 沼澤：比水面稍高的泥地
-    h += (R - .028 + (vnoise(d.x * 20, d.y * 20, d.z * 20) - .5) * .01 - h) * w;
+    const w = smooth(.26, .15, angTo(d, SWAMP_DIR));                               // 池塘：比水面低，蓋上水面
+    h += (R - .1 - h) * w;
     return h;
   }
   const s = islandScore(d, ISLE[THEME]), t = smooth(-.03, .05, s);
@@ -567,7 +567,7 @@ function groundColor(v, h, tc) {
     const a = angTo(v, CASTLE_DIR), as = angTo(v, SWAMP_DIR);
     tc.lerp(GC.court, smooth(.21, .17, a));
     tc.lerp(GC.bank, Math.max(smooth(.23, .26, a) * smooth(.3, .27, a), smooth(.36, .39, a) * smooth(.42, .39, a)) * .8);
-    tc.lerp(GC.mud.clone().lerp(GC.mud2, n2), smooth(.32, .2, as));
+    tc.lerp(GC.bank, smooth(.3, .26, as) * smooth(.2, .24, as) * .7);   // 池塘的岸
     if (h < WATER_R) tc.lerp(GC.moatFloor, smooth(WATER_R, WATER_R - .06, h));
   } else {
     const s = islandScore(v, ISLE[THEME]), xmas = THEME === 'xmas';
@@ -935,30 +935,71 @@ const themeFx = { flags: [], flames: [], bulbs: [], train: null, snow: null, win
 function buildFairy(T) {
   const g = T.group = new THREE.Group(); g.name = 'decor-fairy'; planet.add(g);
   const obst = T.obst = COMMON_OBST();
-  const stone = M(0xf2e9da), stone2 = M(0xd8cbb3), roofA = M(0x7569d6), roofB = M(0xe07aa5), wood = M(0x8a5a3a);
+  const stoneTex = canvasTex(128, (c, n) => { c.fillStyle = '#b8a98e'; c.fillRect(0, 0, n, n); for (let y = 0; y < 4; y++) for (let x = -1; x < 4; x++) { c.fillStyle = ['#e0d3ba', '#d6c7aa', '#e6dac4'][(x + y + 3) % 3]; c.fillRect(x * 32 + (y % 2) * 16 + 2, y * 32 + 2, 28, 28); } }); stoneTex.wrapS = stoneTex.wrapT = THREE.RepeatWrapping; stoneTex.repeat.set(2, 1);
+  const stone = new THREE.MeshStandardMaterial({ map: stoneTex, roughness: .9 }), stone2 = stone, roofA = M(0x7569d6), roofB = M(0xe07aa5), wood = M(0x8a5a3a);
   const gold = M(0xe8c35a, { metalness: .5, roughness: .35 }), dark = M(0x4f3d31);
   const win = new THREE.MeshStandardMaterial({ color: 0xffd889, emissive: 0xffb347, emissiveIntensity: .9 }); themeFx.windows.push(win);
   const flagM = new THREE.MeshStandardMaterial({ color: 0xf07ab0, side: THREE.DoubleSide });
   const fr = tangentFrame(CASTLE_DIR);
-  // 城堡主體
+  // 城堡主體：白牆、藍色尖塔、金色塔尖，高低錯落的塔樓（童話城堡風格）
+  // 磚牆與屋瓦：用畫布畫磚塊與魚鱗瓦，讓城堡有磚瓦的質感
+  const brickTex = (base, mortar, rows = 8, cols = 4) => { const t = canvasTex(256, (c, n) => {
+    c.fillStyle = mortar; c.fillRect(0, 0, n, n); const bh = n / rows, bw = n / cols;
+    for (let y = 0; y < rows; y++) for (let x = -1; x < cols + 1; x++) {
+      const ox = (y % 2) * bw / 2, k = (Math.sin(x * 12.9 + y * 78.2) * 43758.5) % 1;
+      c.fillStyle = base[Math.abs(Math.floor(k * base.length)) % base.length]; c.fillRect(x * bw + ox + 3, y * bh + 3, bw - 6, bh - 6);
+    } }); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+  const tileTex = (cols) => { const t = canvasTex(256, (c, n) => {
+    c.fillStyle = cols[0]; c.fillRect(0, 0, n, n); const rows = 8, w = n / 6;
+    for (let y = rows; y >= 0; y--) for (let x = -1; x < 7; x++) {
+      c.fillStyle = cols[(x + y) % cols.length]; c.beginPath(); c.arc(x * w + (y % 2) * w / 2, y * n / rows, w / 2, 0, Math.PI); c.fill();
+      c.strokeStyle = 'rgba(20,30,70,.35)'; c.lineWidth = 2; c.stroke();
+    } }); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+  const wallTex = brickTex(['#f8f1e4', '#efe5d2', '#f4ead8', '#e9dcc4'], '#cfc2aa'); wallTex.repeat.set(3, 4);
+  const trimTex = brickTex(['#e2d3b6', '#d8c7a6', '#e8dbc0'], '#b9a888', 4, 3); trimTex.repeat.set(4, 1);
+  const roofTex = tileTex(['#3f5fb8', '#4a6ac4', '#5574cc']); roofTex.repeat.set(2, 2);
+  const roofTex2 = tileTex(['#5f80d8', '#6c8ce0', '#7a98e6']); roofTex2.repeat.set(2, 2);
+  const white = new THREE.MeshStandardMaterial({ map: wallTex, roughness: .85 }), cream = new THREE.MeshStandardMaterial({ map: trimTex, roughness: .9 });
+  const slate = new THREE.MeshStandardMaterial({ map: roofTex, roughness: .6 }), slate2 = new THREE.MeshStandardMaterial({ map: roofTex2, roughness: .6 });
   const cg = new THREE.Group();
-  cg.add(mesh(new THREE.BoxGeometry(.42, .36, .32), stone, 0, .18, 0));
-  for (let i = 0; i < 7; i++) for (const z of [-.15, .15]) cg.add(mesh(new THREE.BoxGeometry(.04, .05, .03), stone2, -.18 + i * .06, .385, z));
-  function tower(x, z, r, h, roof) {
-    cg.add(mesh(new THREE.CylinderGeometry(r, r * 1.06, h, 16), stone, x, h / 2, z));
-    cg.add(mesh(new THREE.CylinderGeometry(r * 1.14, r * 1.14, .03, 16), stone2, x, h, z));
-    cg.add(mesh(new THREE.ConeGeometry(r * 1.32, h * .46, 16), roof, x, h + h * .23, z));
-    cg.add(mesh(new THREE.BoxGeometry(r * .5, r * .8, .01), win, x, h * .72, z + r * 1.01));
-    const pole = mesh(new THREE.CylinderGeometry(.004, .004, .12, 4), wood, x, h + h * .46 + .05, z); cg.add(pole);
-    const flag = mesh(new THREE.PlaneGeometry(.07, .04), flagM, x + .035, h + h * .46 + .085, z); cg.add(flag); themeFx.flags.push(flag);
-  }
-  tower(0, -.05, .1, .66, roofA);
-  for (const [x, z, i] of [[-.22, -.17, 0], [.22, -.17, 1], [-.22, .17, 1], [.22, .17, 0]]) tower(x, z, .068, .48, i ? roofB : roofA);
-  const door = new THREE.Shape(); door.moveTo(-.055, 0); door.lineTo(.055, 0); door.lineTo(.055, .1); door.absarc(0, .1, .055, 0, Math.PI, false); door.closePath();
-  cg.add(mesh(new THREE.ExtrudeGeometry(door, { depth: .02, bevelEnabled: false }), dark, 0, 0, .155));
-  for (const x of [-.11, .11]) cg.add(mesh(new THREE.BoxGeometry(.04, .06, .01), win, x, .24, .161));
-  cg.add(mesh(new THREE.TorusGeometry(.03, .006, 6, 16), gold, 0, .3, .165));
-  cg.scale.setScalar(1.45); shadowAll(cg); placeAlong(cg, CASTLE_DIR, fr[1], -.02); g.add(cg);
+  const spire = (x, y, z, r, h, roof) => {
+    cg.add(mesh(new THREE.ConeGeometry(r, h, 20), roof, x, y + h / 2, z));
+    cg.add(sph(r * .18, gold, x, y + h + r * .12, z, 8, 6));
+    cg.add(mesh(new THREE.ConeGeometry(r * .07, r * .9, 6), gold, x, y + h + r * .55, z));
+  };
+  const tower = (x, z, r, base, h, roof, flag) => {
+    cg.add(mesh(new THREE.CylinderGeometry(r, r * 1.05, h, 20), white, x, base + h / 2, z));
+    cg.add(mesh(new THREE.CylinderGeometry(r * 1.18, r * 1.1, .025, 20), cream, x, base + h, z));       // 塔頂的簷
+    for (let k = 0; k < 3; k++) { const a = (k - 1) * .55; const wn = mesh(new THREE.BoxGeometry(r * .32, r * .7, .01), win, x + Math.sin(a) * r * 1.01, base + h * .62, z + Math.cos(a) * r * 1.01); wn.rotation.y = a; cg.add(wn); }
+    for (let k = 0; k < 2; k++) { const w2 = mesh(new THREE.BoxGeometry(r * .26, r * .5, .01), win, x, base + h * (.25 + k * .17), z + r * 1.01); cg.add(w2); }
+    spire(x, base + h + .012, z, r * 1.08, r * 3.3, roof);
+    if (flag) { const top = base + h + .012 + r * 3.3 + r * 1.0; const f = mesh(new THREE.PlaneGeometry(.06, .035), flagM, x + .03, top, z); cg.add(f); themeFx.flags.push(f); }
+  };
+  // 底座平台與城垛
+  cg.add(mesh(new THREE.BoxGeometry(.72, .09, .56), cream, 0, .045, 0));
+  for (let i = 0; i < 12; i++) for (const zz of [-.27, .27]) cg.add(mesh(new THREE.BoxGeometry(.035, .04, .03), cream, -.33 + i * .06, .11, zz));
+  // 主殿與人字形藍屋頂
+  cg.add(mesh(new THREE.BoxGeometry(.44, .28, .3), white, 0, .23, 0));
+  const gableS = new THREE.Shape(); gableS.moveTo(-.17, 0); gableS.lineTo(.17, 0); gableS.lineTo(0, .17); gableS.closePath();
+  const roofMesh = mesh(new THREE.ExtrudeGeometry(gableS, { depth: .46, bevelEnabled: false }), slate, -.23, .37, 0); roofMesh.rotation.y = Math.PI / 2; cg.add(roofMesh);
+  for (let i = 0; i < 5; i++) cg.add(mesh(new THREE.BoxGeometry(.035, .055, .01), win, -.16 + i * .08, .27, .151));
+  // 中央高塔＋四個小角樓
+  tower(0, -.02, .07, .37, .66, slate, true);
+  for (const [x, z] of [[.075, .05], [-.075, .05], [.075, -.09], [-.075, -.09]]) { cg.add(mesh(new THREE.CylinderGeometry(.022, .016, .12, 12), white, x, .82, z)); spire(x, .88, z, .026, .1, slate2); }
+  // 前後兩對塔樓，高低不同
+  tower(.21, .16, .05, .09, .5, slate2, true); tower(-.21, .16, .05, .09, .5, slate2, true);
+  tower(.19, -.15, .055, .09, .72, slate, true); tower(-.19, -.15, .055, .09, .62, slate, false);
+  // 主殿四角的小尖塔
+  for (const [x, z] of [[.12, .14], [-.12, .14], [.1, -.14], [-.1, -.14]]) { cg.add(mesh(new THREE.CylinderGeometry(.02, .02, .12, 10), white, x, .43, z)); spire(x, .49, z, .024, .09, slate2); }
+  // 城門：拱門、金色徽章、兩側的燈
+  const door = new THREE.Shape(); door.moveTo(-.055, 0); door.lineTo(.055, 0); door.lineTo(.055, .09); door.absarc(0, .09, .055, 0, Math.PI, false); door.closePath();
+  cg.add(mesh(new THREE.ExtrudeGeometry(door, { depth: .02, bevelEnabled: false }), dark, 0, .09, .14));
+  cg.add(mesh(new THREE.TorusGeometry(.062, .008, 6, 20, Math.PI), gold, 0, .18, .162));
+  cg.add(sph(.022, gold, 0, .3, .156, 10, 8));
+  for (const x of [-.09, .09]) cg.add(sph(.012, win, x, .2, .158, 8, 6));
+  cg.scale.setScalar(1.15); shadowAll(cg); placeAlong(cg, CASTLE_DIR, fr[1], -.02); g.add(cg);
+  // 煙火：偶爾從城堡上方升空綻放
+  themeFx.fireworks = { t: rand(20, 50), list: [], top: CASTLE_DIR.clone() };
   // 城牆：沿著城堡外圍一圈，留城門朝北
   const WALL = .215, gate = Math.PI / 2, segs = 22;
   for (let i = 0; i < segs; i++) {
@@ -985,7 +1026,8 @@ function buildFairy(T) {
   // 森林：針葉樹與圓頂樹（密集）
   const forestOk = d => d.y < .8 && !isWater(d) && heightAt(d) > WATER_R + .01 && angTo(d, CASTLE_DIR) > .42 && angTo(d, SWAMP_DIR) > .33 &&
     freeOf(obst, d, .12) && fbm(d.x * 2.2 + 3, d.y * 2.2 + 1, d.z * 2.2 + 8, 3) > .33;
-  const pines = basesAt(scatter(215, forestOk), .8, 1.4), oaks = basesAt(scatter(130, forestOk), .8, 1.35);
+  const tall = dirs => dirs.map(d => { const o = new THREE.Object3D(); placeOn(o, d, rand(0, 6), -.01); const w = rand(.8, 1.3); o.scale.set(w, w * rand(.6, 1.9), w); o.updateMatrix(); return o.matrix.clone(); });   // 高矮差很多
+  const pines = tall(scatter(27, forestOk)), oaks = tall(scatter(16, forestOk));
   // 樹色：綠色系為主，摻雜黃色系與褐色系（每棵樹三層用同一色系的深淺）
   const TONES = [['#3f7a3a', '#4b8a3f', '#5b9446'], ['#c9a23a', '#d8b44a', '#e6c65e'], ['#356f3a', '#3f7a3a', '#4f8a40'], ['#5b9446', '#6aa84d', '#7fb257'], ['#9a6a3a', '#a8784a', '#b88a5a'], ['#2f6638', '#3a7440', '#478248'], ['#4b8a3f', '#5b9446', '#6aa84d'], ['#b0703a', '#c07f45', '#d0904f'], ['#3f7a3a', '#4f8a40', '#5f9a48'], ['#5c9a45', '#6aa84d', '#7fb257']];   // 7 綠 : 3 黃褐
   const W = M(0xffffff, { roughness: .9 });
@@ -1004,17 +1046,15 @@ function buildFairy(T) {
     { geo: new THREE.CylinderGeometry(.011, .015, .05, 6), mat: M(0xf6efe1), local: Lm(0, .025, 0) },
     { geo: new THREE.SphereGeometry(.034, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), mat: W, local: Lm(0, .048, 0), color: b => b % 3 ? '#d8453b' : '#e7883c' },
     { geo: new THREE.SphereGeometry(.007, 5, 4), mat: M(0xffffff), each: [Lm(.015, .07, .01), Lm(-.012, .072, -.012), Lm(.002, .08, .0)] }]);
-  // 沼澤：混濁的水面、荷葉、香蒲
-  const sw = mesh(new THREE.SphereGeometry(R - .02, 56, 10, 0, Math.PI * 2, 0, .24), new THREE.MeshStandardMaterial({ color: 0x7c9a52, transparent: true, opacity: .8, roughness: .18, metalness: .1 }));
-  sw.quaternion.setFromUnitVectors(UP, SWAMP_DIR); sw.receiveShadow = true; g.add(sw);
+  // 池塘：清澈的水面（水面球）、荷葉、荷花、岸邊的香蒲
   const padDirs = [];
   const o = new THREE.Object3D();
-  for (let i = 0; i < 18; i++) { const d = around(SWAMP_DIR, rand(.02, .2), rand(0, 6.3), tangentFrame(SWAMP_DIR)); padDirs.push(d); }
-  const padBases = padDirs.map(d => { o.position.copy(d).multiplyScalar(R - .016); o.quaternion.setFromUnitVectors(UP, d); o.scale.setScalar(rand(.8, 1.3)); o.updateMatrix(); return o.matrix.clone(); });
+  for (let i = 0; i < 14; i++) { const d = around(SWAMP_DIR, rand(.02, .14), rand(0, 6.3), tangentFrame(SWAMP_DIR)); padDirs.push(d); }
+  const padBases = padDirs.map(d => { o.position.copy(d).multiplyScalar(WATER_R + .003); o.quaternion.setFromUnitVectors(UP, d); o.scale.setScalar(rand(.8, 1.3)); o.updateMatrix(); return o.matrix.clone(); });
   instParts(g, padBases, [
     { geo: new THREE.CylinderGeometry(.045, .045, .006, 12, 1, false, .4, Math.PI * 1.8), mat: W, local: Lm(), color: b => ['#4f8a3a', '#5d9a44', '#467d35'][b % 3], shadow: false },
     { geo: new THREE.SphereGeometry(.014, 8, 6), mat: M(0xf3a6c8), local: Lm(.015, .01, .01), shadow: false }]);
-  const reeds = basesAt(scatter(45, d => { const a = angTo(d, SWAMP_DIR); return a > .17 && a < .3 && !isWater(d); }), .8, 1.3);
+  const reeds = basesAt(scatter(30, d => { const a = angTo(d, SWAMP_DIR); return a > .2 && a < .29 && !isWater(d); }, 200), .8, 1.3);
   instParts(g, reeds, [
     { geo: new THREE.CylinderGeometry(.004, .005, .22, 4), mat: M(0x6f8a3c), each: [Lm(0, .11, 0), Lm(.025, .09, .01, 1, .8, 1, 0, 0, .15)] },
     { geo: new THREE.CylinderGeometry(.011, .011, .055, 6), mat: M(0x6b4a2c), each: [Lm(0, .2, 0), Lm(.04, .17, .01)] }]);
@@ -1059,20 +1099,46 @@ function buildHawaii(T) {
     { geo: new THREE.SphereGeometry(1, 8, 5), mat: W, each: fronds, color: (b, i) => ['#3f8f3e', '#4fa046', '#2f7d3a'][i % 3] },
     { geo: new THREE.SphereGeometry(.024, 8, 6), mat: M(0x6b4a2c), each: nuts }]);
   // 沙灘：陽傘、躺椅、浴巾、衝浪板、海灘球
-  // 陽傘與躺椅：擺在小公主身邊的沙灘上（避開玫瑰與冰淇淋車）
-  const spots = [20, 72, 178, 232, 286].map(lon => dirFrom(rand(76.5, 79), lon + rand(-8, 8)));
-  spots.forEach(d => obst.push({ dir: d, r: .09 }));
-  const umbTex = stripeTex('#ffffff', '#9a9a9a', 6);
+  // 小公主的躺椅與花陽傘（一組，尺寸配合小公主：躺椅可以躺、陽傘可以撐）
   const uCols = ['#e8505b', '#2f9bd6', '#f2b632', '#3fb58a', '#c76bd6', '#ff8a3a', '#ff6fa8'];
-  const ub = basesAt(spots, .9, 1.1, -.005);
-  instParts(g, ub, [
-    { geo: new THREE.CylinderGeometry(.007, .007, .34, 5), mat: M(0xf4f1ea), local: Lm(0, .17, 0) },
-    { geo: new THREE.ConeGeometry(.18, .08, 12, 1, true), mat: new THREE.MeshStandardMaterial({ map: umbTex, side: THREE.DoubleSide, roughness: .8 }), local: Lm(0, .37, 0), color: b => uCols[b % 7] }]);
-  const chairs = basesAt(spots.map(d => around(d, .06, rand(0, 6.3), tangentFrame(d))), .95, 1.05, -.005);
-  instParts(g, chairs, [
-    { geo: new THREE.BoxGeometry(.1, .012, .15), mat: W, local: Lm(0, .05, .02), color: b => uCols[(b + 3) % 7] },
-    { geo: new THREE.BoxGeometry(.1, .012, .1), mat: W, local: Lm(0, .09, -.08, 1, 1, 1, -.9, 0, 0), color: b => uCols[(b + 3) % 7] },
-    { geo: new THREE.BoxGeometry(.008, .05, .008), mat: M(0xffffff), each: [Lm(-.045, .025, .08), Lm(.045, .025, .08), Lm(-.045, .025, -.05), Lm(.045, .025, -.05)] }]);
+  const LOUNGE_DIR = dirFrom(77.5, 30), lounger = new THREE.Group();
+  const flowerTex = canvasTex(256, (c, n) => {
+    c.fillStyle = '#fff1c9'; c.fillRect(0, 0, n, n);
+    const petal = (x, y, rr, col) => { c.fillStyle = col; for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; c.beginPath(); c.arc(x + Math.cos(a) * rr, y + Math.sin(a) * rr, rr * .75, 0, Math.PI * 2); c.fill(); } c.fillStyle = '#ffd166'; c.beginPath(); c.arc(x, y, rr * .55, 0, Math.PI * 2); c.fill(); };
+    for (let i = 0; i < 26; i++) petal(Math.random() * n, Math.random() * n, rand(9, 16), ['#f5c542', '#7cc35a', '#ff9a3c', '#ffffff'][i % 4]);
+  });
+  flowerTex.wrapS = flowerTex.wrapT = THREE.RepeatWrapping; flowerTex.repeat.set(3, 1);
+  // 木頭躺椅：木條椅面、往上斜的靠背、四隻木腳、花布坐墊與枕頭
+  const woodTex = canvasTex(128, (c, n) => { c.fillStyle = '#b5814f'; c.fillRect(0, 0, n, n); for (let i = 0; i < 26; i++) { c.strokeStyle = ['rgba(110,70,35,.35)', 'rgba(220,170,110,.3)'][i % 2]; c.lineWidth = 1 + (i % 3); c.beginPath(); const y = Math.random() * n; c.moveTo(0, y); c.bezierCurveTo(n * .3, y + rand(-6, 6), n * .7, y + rand(-6, 6), n, y + rand(-4, 4)); c.stroke(); } });
+  const woodM = new THREE.MeshStandardMaterial({ map: woodTex, roughness: .8 }), cushion = new THREE.MeshStandardMaterial({ map: flowerTex, roughness: .9 });
+  for (let i = 0; i < 7; i++) lounger.add(mesh(new THREE.BoxGeometry(.28, .022, .055), woodM, 0, .12, -.08 + i * .065));      // 椅面木條
+  for (const x of [-.13, .13]) lounger.add(mesh(new THREE.BoxGeometry(.025, .035, .5), woodM, x, .105, .1));                   // 兩側橫樑
+  for (const [x, z] of [[-.13, .33], [.13, .33], [-.13, -.1], [.13, -.1]]) lounger.add(mesh(new THREE.BoxGeometry(.03, .1, .03), woodM, x, .05, z));
+  lounger.add(mesh(new THREE.BoxGeometry(.25, .03, .4), cushion, 0, .145, .14));
+  const back = new THREE.Group(); back.position.set(0, .13, -.11); back.rotation.x = .85; lounger.add(back);     // 靠背往上斜
+  for (let i = 0; i < 5; i++) back.add(mesh(new THREE.BoxGeometry(.28, .022, .055), woodM, 0, 0, -.03 - i * .062));
+  for (const x of [-.13, .13]) back.add(mesh(new THREE.BoxGeometry(.025, .03, .32), woodM, x, -.012, -.15));
+  back.add(mesh(new THREE.BoxGeometry(.25, .03, .27), cushion, 0, .025, -.15));
+  const pillow = mesh(new THREE.CylinderGeometry(.035, .035, .2, 12), cushion, 0, .065, -.25); pillow.rotation.z = Math.PI / 2; back.add(pillow);
+  shadowAll(lounger); placeAlong(lounger, LOUNGE_DIR, tangentFrame(LOUNGE_DIR)[1], -.01); g.add(lounger);
+  // 陽傘：高度和小公主差不多；彩虹色傘片（紅、黃、淺藍、藍、綠）配白色圓點，傘骨末端紅珠，木頭彎把手
+  const UMB_DIR = around(LOUNGE_DIR, .085, 0, tangentFrame(LOUNGE_DIR)), umb = new THREE.Group();
+  const UMB_COLS = ['#e8463c', '#f7c63a', '#7cc8ee', '#2f7fd6', '#5bb04a'], PANELS = 10;
+  const umbTex = canvasTex(256, (c, n) => {
+    const w = n / PANELS;
+    for (let i = 0; i < PANELS; i++) { c.fillStyle = UMB_COLS[i % 5]; c.fillRect(i * w, 0, w + 1, n); }
+    c.fillStyle = 'rgba(255,255,255,.85)';                 // 白色圓點（貼圖被壓扁約 5.7 倍，先畫成直的）
+    for (let i = 0; i < PANELS; i++) for (const [fx, fy] of [[.3, .35], [.7, .6], [.4, .85]]) { c.save(); c.translate(i * w + fx * w, fy * n); c.scale(1, 5.7); c.beginPath(); c.arc(0, 0, 3.2, 0, Math.PI * 2); c.fill(); c.restore(); }
+    c.strokeStyle = 'rgba(60,40,30,.25)'; c.lineWidth = 2; for (let i = 0; i <= PANELS; i++) { c.beginPath(); c.moveTo(i * w, 0); c.lineTo(i * w, n); c.stroke(); }
+  });
+  const woodHandle = M(0x8a5a32, { roughness: .6 });
+  umb.add(mesh(new THREE.CylinderGeometry(.009, .011, .7, 8), woodHandle, 0, .38, 0));
+  const hook = mesh(new THREE.TorusGeometry(.03, .009, 8, 16, Math.PI), woodHandle, .03, .03, 0); hook.rotation.z = Math.PI; umb.add(hook);   // 彎把手
+  const canopy = mesh(new THREE.ConeGeometry(.34, .14, PANELS * 2, 1, true), new THREE.MeshStandardMaterial({ map: umbTex, side: THREE.DoubleSide, roughness: .7 }), 0, .76, 0); umb.add(canopy);
+  for (let k = 0; k < PANELS; k++) { const a = k / PANELS * Math.PI * 2; umb.add(sph(.014, M(0xd8332e, { roughness: .4 }), Math.cos(a) * .34, .69, Math.sin(a) * .34, 8, 6)); }
+  umb.add(sph(.024, M(0xd8332e, { roughness: .4 }), 0, .85, 0, 10, 8));
+  shadowAll(umb); placeOn(umb, UMB_DIR, 0, -.03); umb.rotateZ(.12); g.add(umb);
+  obst.push({ dir: LOUNGE_DIR, r: .3 });
   const towels = basesAt(scatter(5, d => sand(d) && freeOf(obst, d, .12), 300), .9, 1.1, -.004);
   instParts(g, towels, [{ geo: new THREE.BoxGeometry(.09, .004, .16), mat: W, local: Lm(0, .003, 0), color: b => ['#ff7aa8', '#3fc1c9', '#ffd166', '#8e7cc3', '#ef476f'][b % 5], shadow: false }]);
   const boards = basesAt(scatter(5, d => sand(d) && freeOf(obst, d, .12), 300), .9, 1.1, -.03);
@@ -1224,10 +1290,46 @@ function buildXmas(T) {
   T.flowers = giftDirs.slice(0, 16);
 }
 
+/* 城堡上方的煙火：很偶爾才放（約 40–100 秒一次，每次 1–3 發） */
+const FW_COLORS = [0xff5a7a, 0xffd23a, 0x6ad8ff, 0xb98aff, 0x7dff8a, 0xffffff];
+function launchFirework(fw, delay) {
+  const N = 110, pos = new Float32Array(N * 3), vel = [];
+  for (let i = 0; i < N; i++) vel.push(randUnit().multiplyScalar(rand(.35, .55)));
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ map: softTex, color: pick(FW_COLORS), size: .34, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }));
+  const rocket = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xfff2c0, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }));
+  rocket.scale.setScalar(.22);
+  THEMES.fairy.group.add(pts, rocket);
+  const side = randUnit().addScaledVector(fw.top, -randUnit().dot(fw.top)).multiplyScalar(.25);
+  fw.list.push({ pts, rocket, vel, age: -delay, burstAt: rand(1.6, 2.1) + R, side });
+}
+function updFireworks(dt) {
+  const fw = themeFx.fireworks; if (!fw) return;
+  fw.t -= dt;
+  if (fw.t < 0) { fw.t = rand(40, 100); const n = 1 + Math.floor(Math.random() * 3); for (let i = 0; i < n; i++) launchFirework(fw, i * rand(.4, .8)); }
+  for (let i = fw.list.length - 1; i >= 0; i--) {
+    const f = fw.list[i]; f.age += dt;
+    if (f.age < 0) continue;
+    const rise = 1.1;
+    if (f.age < rise) {                                       // 升空
+      const k = f.age / rise;
+      f.rocket.position.copy(fw.top).multiplyScalar(R + .9 + (f.burstAt - R - .9) * k).add(f.side.clone().multiplyScalar(k));
+      f.rocket.material.opacity = .9;
+    } else {                                                  // 綻放後慢慢落下、變淡
+      f.rocket.material.opacity = 0;
+      const k = f.age - rise, a = f.pts.geometry.attributes.position;
+      const c = fw.top.clone().multiplyScalar(f.burstAt).add(f.side);
+      for (let j = 0; j < a.count; j++) { const v = f.vel[j]; a.setXYZ(j, c.x + v.x * k - fw.top.x * k * k * .12, c.y + v.y * k - fw.top.y * k * k * .12, c.z + v.z * k - fw.top.z * k * k * .12); }
+      a.needsUpdate = true;
+      f.pts.material.opacity = Math.max(0, 1 - k / 1.8);
+      if (k > 1.8) { THEMES.fairy.group.remove(f.pts, f.rocket); f.pts.geometry.dispose(); f.pts.material.dispose(); f.rocket.material.dispose(); fw.list.splice(i, 1); }
+    }
+  }
+}
 /* 每一幀：旗子、火把、燈泡、火車、雪 */
 const _sv = new THREE.Vector3();
 function updTheme(dt, t) {
-  if (THEME === 'fairy') themeFx.flags.forEach((f, i) => { f.rotation.y = Math.sin(t * 3 + i) * .35; });
+  if (THEME === 'fairy') { themeFx.flags.forEach((f, i) => { f.rotation.y = Math.sin(t * 3 + i) * .35; }); updFireworks(dt); }
   if (THEME === 'hawaii') themeFx.flames.forEach((m, i) => { m.emissiveIntensity = 1.3 + Math.sin(t * 13 + i * 2) * .35 + Math.sin(t * 29 + i) * .15; });
   if (THEME !== 'xmas') return;
   themeFx.bulbs.forEach((m, i) => { m.emissiveIntensity = .5 + (.5 + .5 * Math.sin(t * 2.2 + i * 1.6)) * 1.6; });
