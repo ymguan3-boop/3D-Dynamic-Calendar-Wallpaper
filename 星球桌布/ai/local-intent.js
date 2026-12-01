@@ -214,6 +214,8 @@ const RX = {
   joke: /(笑話|笑话|講個故事|讲个故事|說個故事|说个故事|好玩的)/,
   // 長期記憶：只有使用者明確要求才寫入
   memAdd: /^(?:請|请|小公主)?(?:你)?(?:幫我)?(?:要)?(?:記住|记住|記得|记得|牢記|牢记)(?!嗎|吗|什麼|什么|我|哪些)[，,：:\s]*(.{2,200})$/,
+  memNote: /^(?:請|请|小公主)?(?:你)?(?:幫我|帮我)?(?:要)?(?:記下|记下|記一下|记一下|記錄|记录|記|记)(?:一下|下來|下来)?[，,：:\s]*(.{2,200})$/,
+  personal: /(喜歡|喜欢|不喜歡|不喜欢|討厭|讨厌|最愛|最爱|愛吃|爱吃|愛喝|爱喝|不吃|不喝|不敢|怕|過敏|过敏|習慣|习惯|口味|偏好|生日是|生日在|紀念日是|纪念日是|名字是|叫做|血型|星座|興趣|兴趣|嗜好)/,
   memAddMe: /^(?:請|请|小公主)?(?:你)?(?:幫我)?(?:要)?(?:記住|记住|記得|记得)[，,：:\s]*(我.{2,200})$/,
   memQuery: /(你|妳)(還|还)?(記得|记得)(什麼|什么|哪些|我|關於|关于)|關於我你知道|关于我你知道|我(喜歡|喜欢|愛|爱|討厭|讨厌)什麼|我(喜歡|喜欢|愛|爱|討厭|讨厌)什么|你(知道|記得|记得)我的/,
   memForget: /^(?:請|请|小公主)?(?:你)?(?:幫我)?(?:把)?(.*?)(?:忘記|忘记|忘掉|不要記得|不要记得|別記|别记|刪掉這個記憶|删掉这个记忆)(.*)$/,
@@ -503,6 +505,11 @@ export function classify(rawText, ctx = {}) {
   // 記憶指令（「記住明天三點開會」這種有日期時間的還是行程）
   const memAdd = s.match(RX.memAddMe) || s.match(RX.memAdd);
   if (memAdd && !(t?.time) && !(d?.date && !/生日|紀念日|纪念日|週年|周年/.test(s)) && !RX.memQuery.test(s)) { out.intent = 'memory_add'; out.memText = memAdd[1].replace(/[。！!～~]+$/, ''); return out; }
+  // 「記下／幫我記一下」後面接的是喜好或個人資料（不是哪天要做的事）：存進長期記憶，不是登記行程
+  const memNote = s.match(RX.memNote);
+  if (memNote && RX.personal.test(memNote[1]) && !(t?.time) && !(d?.date && !/生日|紀念日|纪念日|週年|周年/.test(s)) && !RX.memQuery.test(s)) {
+    out.intent = 'memory_add'; out.memText = memNote[1].replace(/[。！!～~]+$/, ''); return out;
+  }
   if (RX.memQuery.test(s)) { out.intent = 'memory_query'; out.memText = s; return out; }
   const memForget = s.match(RX.memForget);
   if (memForget && !/行程|會議|会议|聚餐|開會|开会/.test(s)) { out.intent = 'memory_forget'; out.memText = (memForget[1] + ' ' + memForget[2]).trim(); return out; }

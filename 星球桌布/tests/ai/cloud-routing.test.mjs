@@ -70,6 +70,14 @@ test('分享心情或今天的事是聊天，不會被當成要登記的行程',
   assert.equal(r.confirm, undefined);
   assert.match(r.reply, /辛苦/);
 });
+test('「記住／記下」喜好或個人資料是長期記憶，不是登記行程', () => {
+  for (const [t, mem] of [['記下我喜歡喝拿鐵', '我喜歡喝拿鐵'], ['幫我記一下我不吃牛肉', '我不吃牛肉'], ['記一下我對海鮮過敏', '我對海鮮過敏'],
+                          ['幫我記我女兒生日是5月2日', '我女兒生日是5月2日'], ['記住我喜歡喝拿鐵', null]]) {
+    const p = classify(t, { now: NOW }); assert.equal(p.intent, 'memory_add', t); if (mem) assert.equal(p.memText, mem, t);
+  }
+  for (const t of ['幫我記下明天下午三點開會', '記得提醒我明天去看牙醫', '幫我記下週五要交報告', '幫我登記星期六家庭出遊'])
+    assert.match(classify(t, { now: NOW }).intent, /^calendar_add/, t);
+});
 test('請她做事的句子不先送去整理行程，直接聊天；長問題不截斷', async () => {
   const log = [], parsed = [];
   const a = createPrincessAI({
