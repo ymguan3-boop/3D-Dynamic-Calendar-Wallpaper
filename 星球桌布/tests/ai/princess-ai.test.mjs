@@ -451,3 +451,26 @@ test('確認卡片的「修改」：改名稱後重新確認，日期時間不�
   a.cancel();
   assert.match((await a.editPending(['x'])).reply, /沒有可以修改/);
 });
+
+test('批次登記：明確日期（12月16號、12/16、16號）也會分開記成多筆', () => {
+  const now = new Date(2026, 11, 1, 10);
+  const c = t => classify(t, { now });
+  let p = c('幫我登記12月16號要到投誠政公所插盒,12月17號要到羅東政公所插盒');
+  assert.equal(p.intent, 'calendar_add_batch');
+  assert.deepEqual(p.events.map(e => [e.date, e.title]), [['2026-12-16', '投誠政公所插盒'], ['2026-12-17', '羅東政公所插盒']]);
+  p = c('12/16下午兩點開會，12/18上午去宜蘭');
+  assert.deepEqual(p.events.map(e => [e.date, e.time]), [['2026-12-16', '14:00'], ['2026-12-18', '09:00']]);
+  p = c('16號去台北開會17號回診');
+  assert.deepEqual(p.events.map(e => [e.date, e.title]), [['2026-12-16', '台北開會'], ['2026-12-17', '回診']]);
+  p = c('十二月十六號跟十二月十八號都要去醫院');
+  assert.deepEqual(p.events.map(e => e.date), ['2026-12-16', '2026-12-18']);
+  p = c('明天去台北開會，12月10號去宜蘭');
+  assert.deepEqual(p.events.map(e => e.date), ['2026-12-02', '2026-12-10']);
+  // 取消也一樣：兩個明確日期一起取消
+  p = c('取消12月16號和12月17號的公所查核');
+  assert.equal(p.intent, 'calendar_batch');
+  assert.deepEqual(p.ops[0].dates, ['2026-12-16', '2026-12-17']);
+  assert.equal(p.ops[0].title, '公所查核');
+  // 只有一個日期仍是單筆
+  assert.equal(c('幫我登記12月20號整天研習').intent, 'calendar_add');
+});

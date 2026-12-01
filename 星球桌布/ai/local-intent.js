@@ -280,7 +280,7 @@ const WD_RANGE = `\\s*(?:至|到|~|～|-|—|－)\\s*(下(?:個|个)?)?${WK}?(${
 const WD_LIST = `(?:\\s*(?:，|和|跟|及|與|与|以及|還有|还有)?\\s*${WK}?${DAYCH}${NOT_UNIT})`;
 const WD_EXPR = new RegExp(`(下下|下|这|這|本|上)?(?:個|个)?${WK}(${DAYCH})${NOT_UNIT}(?:${WD_RANGE}|(${WD_LIST}*))`, 'g');
 const PERIOD_DEFAULT = [[/早上|上午|早晨|清晨/, '09:00'], [/中午/, '12:00'], [/下午|午後|午后/, '14:00'], [/傍晚/, '17:30'], [/晚上|晚間|晚间/, '19:00']];
-const cleanBatchTitle = t => t.replace(/^(和|跟|及|與|与|都|也|還|还|再|就|則|则|各|每天|每一天)+\s*/, '').replace(/\s*(都|也|和|跟|每天)$/, '').trim();
+const cleanBatchTitle = t => t.replace(/^(?:要到|到)(?=.{3,})/, '').replace(/^(和|跟|及|與|与|都|也|還|还|再|就|則|则|各|每天|每一天)+\s*/, '').replace(/\s*(都|也|和|跟|每天)$/, '').trim();
 const monFirst = wd => (wd + 6) % 7;   // 週一 = 0 … 週日 = 6；7 以上是下一週
 // m = [全文, 前綴, 第一天, 範圍尾端的「下」, 範圍尾端, 列舉]
 function weekdayDays(m) {
@@ -305,6 +305,8 @@ function weekDates(pre, days, now, nextIfPast) {
 // 相對日（長的寫在前面，「大後天」不能被當成「後天」）
 const REL_DAYS = [[/^(今明兩天|今明两天|今明天)$/, [0, 1]], [/^(明後兩天|明后两天|明後天|明后天)$/, [1, 2]], [/^(大後天|大后天)$/, [3]], [/^(後天|后天)$/, [2]],
   [/^(明天|明日)$/, [1]], [/^(今天|今日)$/, [0]], [/^(大前天)$/, [-3]], [/^(前天)$/, [-2]], [/^(昨天|昨日)$/, [-1]]];
+const CNUM = '[0-9]{1,2}|[一二三四五六七八九十]{1,3}';
+const ABS_EXPR = new RegExp(`(?:(?:今年|明年|[0-9]{2,4}年))?(?:${CNUM})月(?:${CNUM})(?:日|號|号)?|(?<![0-9/])[0-9]{1,2}/[0-9]{1,2}(?![0-9/])|(?<![月0-9一二三四五六七八九十])(?:${CNUM})(?:號|号)`, 'g');
 const REL_EXPR = /今明兩天|今明两天|今明天|明後兩天|明后两天|明後天|明后天|大後天|大后天|大前天|後天|后天|明天|明日|今天|今日|前天|昨天|昨日/g;
 export function parseBatch(rawText, now = new Date()) {
   let s = normalize(rawText).replace(/^(請你|请你|請|请|幫我|帮我|麻煩你|麻烦你|麻煩|麻烦|小公主|我)+/, '');
@@ -314,6 +316,8 @@ export function parseBatch(rawText, now = new Date()) {
   // 「今天、明天、大後天」「今明兩天」「明後天」：每個相對日各自換成記號
   const today0 = startOfDay(now);
   s = s.replace(REL_EXPR, w => { found.push({ fixed: REL_DAYS.find(([re]) => re.test(w))[1].map(n => ymd(addDays(today0, n))) }); return `§${found.length - 1}§`; });
+  // 「12月16號…，12月17號…」「12/16、12/18」「16號…17號…」：每個明確日期也各自換成記號
+  s = s.replace(ABS_EXPR, w => { const d = parseDate(w, now); if (!d?.date) return w; found.push({ fixed: [d.date] }); return `§${found.length - 1}§`; });
   if (!found.length) return null;
   // 同一句裡沒說哪一週的星期幾視為同一週：最早的那天已經過了，就整組排到下週（當天算這週）
   const plainDays = found.filter(f => !f.fixed && !f.pre).map(f => f.days[0]);
@@ -381,6 +385,7 @@ function datesIn(text, now) {
   let s = text.replace(WD_EXPR, (...m) => { found.push({ pre: m[1] || '', days: weekdayDays(m) }); return ' '; });
   const today0 = startOfDay(now);
   s = s.replace(REL_EXPR, w => { found.push({ fixed: REL_DAYS.find(([re]) => re.test(w))[1].map(n => ymd(addDays(today0, n))) }); return ' '; });
+  s = s.replace(ABS_EXPR, w => { const d = parseDate(w, now); if (!d?.date) return w; found.push({ fixed: [d.date] }); return ' '; });
   const plainDays = found.filter(f => !f.fixed && !f.pre).map(f => f.days[0]);
   const nextIfPast = plainDays.length > 0 && Math.min(...plainDays) < monFirst(now.getDay());
   let dates = found.flatMap(f => f.fixed || weekDates(f.pre, f.days, now, nextIfPast));
