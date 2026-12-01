@@ -264,11 +264,23 @@ function freeTts(reason) {
 // 閒置 5 分鐘釋放合成模型的記憶體
 function scheduleTtsFree() { clearTimeout(workerIdle); workerIdle = setTimeout(() => { if (!playing) freeTts(); }, TTS_IDLE_MS); }
 
+// 切掉每段前後多餘的靜音，再依標點補固定的短停頓：段與段之間不會忽長忽短地卡住
+function tidyVoice(y, rate, pause) {
+  let peak = 0; for (const v of y) peak = Math.max(peak, Math.abs(v));
+  const th = peak * 0.02; let a = 0, z = y.length - 1;
+  while (a < y.length && Math.abs(y[a]) < th) a++;
+  while (z > a && Math.abs(y[z]) < th) z--;
+  const body = y.subarray(Math.max(0, a - Math.round(rate * 0.02)), Math.min(y.length, z + Math.round(rate * 0.04)));
+  const out = new Float32Array(body.length + Math.round(rate * pause)); out.set(body); return out;
+}
 async function speakCute(r, seq) {
   const me = playing = { stopped: false, source: null };
   // 長回答（寫信、翻譯、整理資料）文字完整顯示，語音只唸開頭約 200 字
   const parts = []; let said = 0;
-  for (const s of splitSentences(r.reply)) { if (said && said + s.length > 200) { parts.push('其他的我寫在對話視窗裡囉。'); break; } parts.push(s); said += s.length; }
+  const sentences = [];
+  for (const s of splitSentences(r.reply)) { if (said && said + s.length > 200) { sentences.push('其他的我寫在對話視窗裡囉。'); break; } sentences.push(s); said += s.length; }
+  // D 版：第一句單獨合成（很快開口），後面的句子合併成一段一起合成，語調才會連貫
+  for (const s of sentences) { if (parts.length > 1 && (parts.at(-1) + s).length <= 60) parts[parts.length - 1] += s; else parts.push(s); }
   try {
     audioCtx ||= new AudioContext();
     await audioCtx.resume();
@@ -279,13 +291,14 @@ async function speakCute(r, seq) {
       next = i + 1 < parts.length ? synth(parts[i + 1]) : null;      // 邊播邊合成下一句
       next?.catch(() => {});
       if (!out.samples.length) continue;
-      const buffer = audioCtx.createBuffer(1, out.samples.length, out.rate);
-      buffer.copyToChannel(out.samples, 0);
+      const pcm = tidyVoice(out.samples, out.rate, /[。！？!?…～~]$/.test(parts[i]) ? 0.22 : 0.14);
+      const buffer = audioCtx.createBuffer(1, pcm.length, out.rate);
+      buffer.copyToChannel(pcm, 0);
       const source = me.source = audioCtx.createBufferSource();
       source.buffer = buffer; source.connect(audioCtx.destination);
       const ended = new Promise(done => { source.onended = done; });
       source.start();
-      if (seq === speakSeq) feed(r.reply, r.emotion, r.gesture, true, { env: envelope(out.samples, out.rate) });
+      if (seq === speakSeq) feed(r.reply, r.emotion, r.gesture, true, { env: envelope(pcm, out.rate) });
       await ended;
       if (me.stopped) return;
     }

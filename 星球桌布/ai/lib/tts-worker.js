@@ -1,9 +1,9 @@
 // 小公主可愛聲的合成工作執行緒：PrimeTTS v2（Xinran，Apache-2.0）+ ONNX Runtime Web（WASM），完全在本機執行。
-// 參數是使用者試聽後選定的版本：語調變化 0.85、語速 1.08、音高與共鳴 +15%。
+// 參數是使用者試聽後選定的 D 版「自然柔和」（2026-12-01）：語調變化 0.60、長度 1.02、音高與共鳴 +6%。
 import * as ort from './ort.wasm.min.mjs';
 import { toIds } from './tts-frontend.js';
 
-const PITCH = 1.15, NOISE = 0.85, LENGTH = 1.08, RATE = 16000;
+const PITCH = 1.06, NOISE = 0.60, LENGTH = 1.02, RATE = 16000;
 let session = null, loading = null;
 function load(modelUrl) {
   if (!loading) loading = (async () => {
