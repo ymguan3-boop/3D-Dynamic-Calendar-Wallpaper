@@ -43,6 +43,13 @@
   .card{margin-top:8px;padding:9px 10px;border-radius:10px;background:#fff;border:1.5px dashed var(--kraft)}
   .card .sum{font-size:13px;margin-bottom:8px}
   .card .row{display:flex;gap:6px;flex-wrap:wrap}
+  .card .edit label{display:flex;flex-direction:column;gap:3px;margin-bottom:8px;font-size:12px;color:var(--ink-dim)}
+  .card .edit input{font:inherit;font-size:14px;color:var(--ink);padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:#fffdf7}
+  .card .tip{font-size:12px;color:#a8432f;min-height:0;margin-bottom:4px}
+  .msg.thinking .b{color:var(--ink-dim)}
+  .msg.thinking .dots::after{content:'';display:inline-block;width:1.4em;text-align:left;animation:dots 1.2s steps(4,end) infinite}
+  @keyframes dots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
+  @media (prefers-reduced-motion:reduce){.msg.thinking .dots::after{animation:none;content:'…'}}
   .btn{font:inherit;font-size:13px;cursor:pointer;flex:1;min-width:84px;padding:7px 8px;border-radius:9px;border:1.5px solid rgba(0,0,0,.12);box-shadow:0 2px 0 rgba(0,0,0,.18)}
   .btn:active{transform:translateY(2px);box-shadow:none}
   .btn:disabled{opacity:.5;cursor:default}
@@ -329,7 +336,14 @@ function show(r) {
     const id = r.confirm.requestId;
     ok.onclick = () => { if (busy) return; if (ai.pending?.requestId !== id) return expire(card); lock(card); run(() => ai.confirm(), '確認'); };
     no.onclick = () => { if (busy) return; if (ai.pending?.requestId !== id) return expire(card); lock(card); run(() => Promise.resolve(ai.cancel()), '取消'); };
-    row.append(ok, no); card.append(sum, row); extra.append(card);
+    row.append(ok);
+    // 要登記的行程可以先改名稱再確認
+    if (r.action === 'calendar_add' && ai.pending?.op === 'add') {
+      const ed = document.createElement('button'); ed.className = 'btn cream'; ed.textContent = '修改';
+      ed.onclick = () => { if (busy) return; if (ai.pending?.requestId !== id) return expire(card); editCard(card, r.events?.length ? r.events : [r.event], [sum, row]); };
+      row.append(ed);
+    }
+    row.append(no); card.append(sum, row); extra.append(card);
     activeCard = card;
   }
   if (r.choices?.length) {
@@ -344,17 +358,55 @@ function show(r) {
   if (typeof r.dnd === 'boolean') { ai.dnd = r.dnd; $('dndBtn').classList.toggle('on', r.dnd); saveFlags(); }
   speak(r);
 }
+// 「修改」：每個行程一格名稱（日期時間不動），改好了再送出新的確認
+function editCard(card, events, original) {
+  const box = document.createElement('div'); box.className = 'edit';
+  const inputs = events.map(e => {
+    const lab = document.createElement('label');
+    const when = document.createElement('span'); when.textContent = `${e.date.replaceAll('-', '/')} ${e.time || '整天'}`;
+    const inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 40; inp.value = e.title;
+    inp.onkeydown = k => { if (k.key === 'Enter') { k.preventDefault(); save.click(); } };
+    lab.append(when, inp); box.append(lab); return inp;
+  });
+  const row = document.createElement('div'); row.className = 'row';
+  const save = document.createElement('button'); save.className = 'btn sage'; save.textContent = '改好了';
+  const back = document.createElement('button'); back.className = 'btn cream'; back.textContent = '不改了';
+  const tip = document.createElement('div'); tip.className = 'tip';
+  save.onclick = () => {
+    if (busy) return;
+    const titles = inputs.map(i => i.value.trim());
+    if (titles.some(t => !t)) { tip.textContent = '行程名稱不能空白喔'; return; }
+    lock(card); inputs.forEach(i => i.disabled = true);
+    run(() => ai.editPending(titles), '修改');
+  };
+  back.onclick = () => card.replaceChildren(...original);
+  row.append(save, back); card.replaceChildren(box, tip, row);
+  inputs[0]?.focus(); inputs[0]?.select();
+}
 let activeCard = null;
 const lock = card => card.querySelectorAll('button').forEach(b => b.disabled = true);
+// 小公主在想（本機判斷、上網查、Groq 回答）時，對話視窗先出現「思考中」
+let thinkingMsg = null;
+function showThinking() {
+  hideThinking();
+  const m = document.createElement('div'); m.className = 'msg her thinking'; m.setAttribute('aria-live', 'polite');
+  const b = document.createElement('div'); b.className = 'b';
+  const w = document.createElement('span'); w.className = 'who'; w.textContent = '小公主';
+  const t = document.createElement('span'); t.className = 'dots'; t.textContent = '思考中';
+  b.append(w, t); m.append(b); log.append(m); log.scrollTop = log.scrollHeight;
+  thinkingMsg = m;
+}
+function hideThinking() { thinkingMsg?.remove(); thinkingMsg = null; }
 function expire(card) { lock(card); add('her', '這個確認已經失效了，行程沒有變動。'); }
 let busy = false;
 async function run(fn, echo) {
   if (busy) return; busy = true;
   if (activeCard && echo == null) lock(activeCard);
   setState('thinking');
-  try { const r = await fn(); if (r) show(r); }
-  catch (e) { add('her', '我剛剛出了點問題：' + (e.message || '未知錯誤')); }
-  finally { busy = false; if (!playing && !utterance) setState('idle'); }
+  const waiting = setTimeout(showThinking, 250);   // 很快就回答的不閃一下
+  try { const r = await fn(); clearTimeout(waiting); hideThinking(); if (r) show(r); }
+  catch (e) { clearTimeout(waiting); hideThinking(); add('her', '我剛剛出了點問題：' + (e.message || '未知錯誤')); }
+  finally { clearTimeout(waiting); hideThinking(); busy = false; if (!playing && !utterance) setState('idle'); }
 }
 function send(text) {
   text = String(text || '').trim(); if (!text || busy) return;

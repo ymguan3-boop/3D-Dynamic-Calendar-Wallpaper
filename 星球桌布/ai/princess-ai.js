@@ -549,8 +549,20 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     return R(greeting(), 'happy', { gesture: 'wave', proactive: true });
   }
 
+  // 確認卡片上的「修改」：只改要登記的行程名稱，日期時間不變；改完重新送出一張新的確認
+  async function editPending(titles) {
+    const p = pending;
+    if (!p || p.kind !== 'confirm' || p.op !== 'add') return R('現在沒有可以修改的行程喔。', 'talk');
+    const src = p.events || [p.event];
+    const ev = src.map((e, i) => ({ date: e.date, time: e.time || '', title: String(titles?.[i] ?? e.title).replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) }));
+    if (ev.some(e => !e.title)) return R('行程名稱不能空白喔，再改一次好嗎？', 'wow', { keepPending: true });
+    pending = null;
+    const r = p.events ? await batchFlow({ events: ev, notes: [] }) : await addFlow({ ...ev[0], issues: [] });
+    return r.confirm ? { ...r, reply: '改好了！' + r.reply } : r;
+  }
+
   return {
-    handle, proactiveGreeting, askCareTimes,
+    handle, proactiveGreeting, askCareTimes, editPending,
     confirm: () => pending ? (pending.op === 'memdel' ? commitForget() : commitPending()) : Promise.resolve(R('現在沒有需要確認的事情喔。')),
     set familiarity(v) { familiarity = Math.max(0, Math.min(3, v | 0)); }, get familiarity() { return familiarity; },
     set quietHours(v) { quiet = { ...quiet, ...v }; },

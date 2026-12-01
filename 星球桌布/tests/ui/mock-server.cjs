@@ -20,7 +20,8 @@ http.createServer((req, res) => {
       if (url === '/ai/status') return json({ enabled: true, mode: state.cloud ? 'personal' : 'official', locked: false, cloudAllowed: true, cloudConfigured: true, cloudSttActive: state.cloud && state.stt, settings: {} });
       if (url === '/ai/calendar') return json({ events: [], rev: 0, alive: true });
       if (url === '/ai/state') return json({ residents: { fox: 1, sheep: 2 }, total: 3 });
-      if (url === '/ai/cloud') return json({ reply: '這是測試用的假回覆喔【1†x】。', searched: !!body.search });
+      if (url === '/ai/calendar/propose') return json({ confirmToken: 'mock' + Date.now() });
+      if (url === '/ai/cloud') return setTimeout(() => json({ reply: '這是測試用的假回覆喔【1†x】。', searched: !!body.search }), state.delay || 0);   // delay：測試「思考中」
       if (url === '/ai/transcribe') return json({ text: '今天天气如何' });
       if (url === '/ai/voice') return json({ start: false });
       // 記憶：記憶體內的假資料（只為測試頁面流程）

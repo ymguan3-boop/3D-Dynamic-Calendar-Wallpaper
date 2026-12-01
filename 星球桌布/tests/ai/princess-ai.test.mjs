@@ -422,3 +422,32 @@ test('本機已經整理乾淨的行程不送 Groq（省用量）；名稱雜亂
   const r = await a.handle('後天早上十點跟廠商約在公司談合約');
   assert.equal(s.parsed.length, 1); assert.match(r.reply, /「與廠商談合約」/);
 });
+
+test('確認卡片的「修改」：改名稱後重新確認，日期時間不變，確認前不寫入', async () => {
+  const s = fakeService(), a = ai(s);
+  const r1 = await a.handle('明天要去縣政府那邊做查核的工作');
+  assert.equal(r1.action, 'calendar_add');
+  const r2 = await a.editPending(['縣政府查核']);
+  assert.match(r2.reply, /^改好了！/);
+  assert.equal(r2.event.title, '縣政府查核');
+  assert.equal(r2.event.date, r1.event.date);
+  assert.equal(r2.event.time, r1.event.time);
+  assert.equal(s.stats.writes, 0);
+  await a.handle('不要');
+  assert.equal(s.stats.writes, 0);
+  // 批次：每一筆各自改名
+  const b1 = await a.handle('幫我登記今天，明天，大後天要查核');
+  assert.equal(b1.events.length, 3);
+  const b2 = await a.editPending(['縣府查核', '公所查核', '鄉公所會勘']);
+  assert.deepEqual(b2.events.map(e => e.title), ['縣府查核', '公所查核', '鄉公所會勘']);
+  assert.deepEqual(b2.events.map(e => e.date), b1.events.map(e => e.date));
+  await a.confirm();
+  assert.equal(s.stats.writes, 1);
+  assert.deepEqual(s.cal.events.map(e => e.title), ['縣府查核', '公所查核', '鄉公所會勘']);
+  // 空白名稱不接受；沒有待確認的行程時也不會亂改
+  await a.handle('下週一下午兩點開會');
+  assert.match((await a.editPending(['  '])).reply, /不能空白/);
+  assert.ok(a.pending);
+  a.cancel();
+  assert.match((await a.editPending(['x'])).reply, /沒有可以修改/);
+});
