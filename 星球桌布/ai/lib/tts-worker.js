@@ -31,11 +31,11 @@ function raisePitch(x, f) {
 }
 const int64 = a => new ort.Tensor('int64', BigInt64Array.from(a, v => BigInt(v)), [1, a.length]);
 const scalar = (type, v) => new ort.Tensor(type, type === 'int64' ? BigInt64Array.from([BigInt(v)]) : Float32Array.from([v]), [1]);
-async function synthesize(text) {
+async function synthesize(text, speed = 1) {
   const ids = toIds(text);
   if (!ids.phones.length) return new Float32Array(0);
   const out = await session.run({ x: int64(ids.x), tone: int64(ids.tone), lang: int64(ids.lang), x_lengths: scalar('int64', ids.x.length),
-    noise_scale: scalar('float32', NOISE), length_scale: scalar('float32', LENGTH * PITCH) });
+    noise_scale: scalar('float32', NOISE), length_scale: scalar('float32', LENGTH * PITCH / Math.min(1.5, Math.max(0.7, Number(speed) || 1))) });   // speed：語速（1 = 原本）
   const y = raisePitch(Float32Array.from(out.wav.data), PITCH);
   let peak = 0; for (const v of y) peak = Math.max(peak, Math.abs(v));
   if (peak > 0) { const g = 0.9 / peak; for (let i = 0; i < y.length; i++) y[i] *= g; }
@@ -43,11 +43,11 @@ async function synthesize(text) {
 }
 let queue = Promise.resolve();
 self.onmessage = e => {
-  const { id, text, modelUrl } = e.data;
+  const { id, text, modelUrl, speed } = e.data;
   queue = queue.then(async () => {
     try {
       await load(modelUrl);
-      const samples = text ? await synthesize(text) : new Float32Array(0);
+      const samples = text ? await synthesize(text, speed) : new Float32Array(0);
       self.postMessage({ id, rate: RATE, samples }, [samples.buffer]);
     } catch (err) { self.postMessage({ id, error: String(err && err.message || err) }); }
   });
