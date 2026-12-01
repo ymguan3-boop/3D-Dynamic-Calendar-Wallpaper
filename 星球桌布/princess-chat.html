@@ -63,6 +63,16 @@
   #text:focus{border-color:var(--kraft);box-shadow:0 0 0 3px rgba(201,168,124,.25)}
   #send{flex:none;min-width:72px}
   #mic{flex:none;min-width:112px;background:var(--wood);color:#fdf3df;border-color:var(--wood-d)}
+  #plus{flex:none;min-width:40px;width:40px;padding:7px 0;font-size:20px;line-height:1;background:#fffdf7;color:var(--wood-d);border-color:var(--line)}
+  #plus:disabled{opacity:.45;cursor:not-allowed}
+  #attachBar{display:flex;align-items:center;gap:8px;margin-top:8px;padding:6px 8px;border-radius:10px;border:1.5px dashed var(--kraft);background:#fffdf7;font-size:12.5px;color:var(--ink)}
+  #attachBar[hidden]{display:none}
+  #attachBar img{width:44px;height:44px;object-fit:cover;border-radius:6px;border:1px solid var(--line)}
+  #attachBar .name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #attachBar button{flex:none;border:none;background:none;font-size:16px;cursor:pointer;color:var(--ink-dim)}
+  .msg .b img.att{display:block;max-width:180px;max-height:180px;margin-top:6px;border-radius:8px;border:1px solid var(--line)}
+  .msg .b .att-file{display:inline-block;margin-top:6px;padding:3px 8px;border-radius:999px;background:#eef3f8;border:1px solid #c5d3e0;font-size:12px}
+  #log.drop{outline:2px dashed var(--kraft);outline-offset:-6px}
   #mic.rec{background:var(--barn);animation:pulse 1s infinite}
   #mic.busy{background:var(--kraft);color:var(--ink)}
   @keyframes pulse{50%{box-shadow:0 0 0 5px rgba(168,67,47,.25)}}
@@ -105,7 +115,10 @@
   <div id="log" aria-live="polite"></div>
   <div id="level" hidden title="麥克風音量"><i></i></div>
   <div id="live"></div>
+  <div id="attachBar" hidden><img id="attachImg" alt="" hidden><span class="name" id="attachName"></span><button type="button" id="attachDrop" title="不附了">✕</button></div>
   <form id="form" autocomplete="off">
+    <input type="file" id="attachFile" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,.txt,.md,.csv,.tsv,.json,.log,.xml,.html,.htm,.ini,.srt">
+    <button type="button" class="btn" id="plus" title="附上圖片或文字檔，請小公主看看（Groq 模式；也可以直接貼上或拖曳圖片）">＋</button>
     <button type="button" class="btn" id="mic" title="按住說話（最長 30 秒），放開送出；按 Esc 取消">🎙 按住說話</button>
     <input id="text" maxlength="1000" placeholder="跟小公主說話，例如：明天有什麼行程？">
     <button class="btn red" id="send">送出</button>
@@ -121,6 +134,7 @@ const SESSION = '__PLANET_SESSION__';
 const H = { 'X-Planet-Session': SESSION, 'Content-Type': 'application/json' };
 const $ = id => document.getElementById(id);
 const ERR = {
+  bad_attach: '這個檔案我打不開耶，換一個試試看好嗎？',
   bad_title: '行程名稱不能是空的或含有特殊符號', bad_date: '日期不正確', bad_time: '時間不正確', event_not_found: '找不到這個行程',
   invalid_token: '確認已失效，請再說一次', token_expired: '確認已超過 2 分鐘，請再說一次', calendar_changed: '行事曆剛剛被改過，請再說一次',
   wallpaper_offline: '桌布沒有執行', queue_unavailable: '桌布忙碌中，請稍後再試', too_many_pending: '待確認的事情太多了'
@@ -191,7 +205,7 @@ const ai = createPrincessAI({
       return { mode: st.mode, cloud: st.mode === 'personal' && st.cloudAllowed && st.cloudConfigured, cloudAllowed: !!st.cloudAllowed, cloudCalendar: st.settings?.cloudCalendar !== false };
     },
     memory: (op, body) => op === 'stats' ? call('/ai/memory/stats') : call('/ai/memory/' + op, body || {}),
-    async cloud(text, opts) { return (await call('/ai/cloud', { text, search: !!opts?.search, history: opts?.history || [] })).reply; }
+    async cloud(text, opts) { return (await call('/ai/cloud', { text, search: !!opts?.search, history: opts?.history || [], ...(opts?.attach ? { attach: opts.attach } : {}) })).reply; }
   }
 });
 
@@ -456,12 +470,83 @@ async function run(fn, echo) {
   finally { clearTimeout(waiting); hideThinking(); busy = false; if (!playing && !utterance) setState('idle'); }
 }
 function send(text) {
-  text = String(text || '').trim(); if (!text || busy) return;
+  text = String(text || '').trim(); if (busy || (!text && !pendingAttach)) return;
+  if (pendingAttach) {
+    const att = pendingAttach; clearAttach();
+    const extra = document.createDocumentFragment();
+    if (att.kind === 'image') { const img = document.createElement('img'); img.className = 'att'; img.src = att.preview; img.alt = att.name; extra.append(img); }
+    else { const chip = document.createElement('span'); chip.className = 'att-file'; chip.textContent = '📄 ' + att.name + (att.cut ? '（只看前 2 萬字）' : ''); extra.append(chip); }
+    add('me', text, extra);
+    if (activeCard) { lock(activeCard); activeCard = null; }
+    touchFamiliarity();
+    const payload = att.kind === 'image' ? { kind: 'image', data: att.data, name: att.name } : { kind: 'text', text: att.text, name: att.name };
+    run(() => ai.ask(text, payload));
+    return;
+  }
   add('me', text);
   if (activeCard) { lock(activeCard); activeCard = null; }
   touchFamiliarity();
   run(() => ai.handle(text));
 }
+/* ---------- 「＋」附上圖片或文字檔（只在 Groq 模式；圖片先在本機縮小，不另外安裝任何套件） ---------- */
+let pendingAttach = null;
+const TEXT_EXT = /\.(txt|md|csv|tsv|json|log|xml|html?|ini|srt)$/i;
+function clearAttach() { pendingAttach = null; $('attachBar').hidden = true; $('attachImg').hidden = true; $('attachImg').removeAttribute('src'); $('attachFile').value = ''; }
+async function shrinkImage(file) {
+  const bmp = await createImageBitmap(file);
+  for (const [side, q] of [[1280, 0.85], [1024, 0.78], [800, 0.7]]) {
+    const k = Math.min(1, side / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+    const data = c.toDataURL('image/jpeg', q);
+    if (data.length <= 1400000) { bmp.close?.(); return data; }
+  }
+  bmp.close?.(); throw new Error('圖片太大');
+}
+function herSay(t) { add('her', t); }
+async function pickAttach(file) {
+  if (!file || busy) return;
+  try { await refreshStatus(); } catch {}
+  if (!groqOn()) return herSay(GROQ_NEEDED);
+  const name = (file.name || '貼上的圖片').slice(0, 80);
+  try {
+    if (/^image\//.test(file.type)) {
+      if (file.size > 25e6) return herSay('這張圖片太大了，可以換小一點的嗎？');
+      const data = await shrinkImage(file);
+      pendingAttach = { kind: 'image', name, data, preview: data };
+      $('attachImg').src = data; $('attachImg').hidden = false;
+    } else if (TEXT_EXT.test(name) || /^text\//.test(file.type)) {
+      if (file.size > 2e6) return herSay('這個檔案太大了，可以只貼重要的那一段給我嗎？');
+      let text = await file.text(); const cut = text.length > 20000; if (cut) text = text.slice(0, 20000);
+      if (!text.trim()) return herSay('這個檔案是空的耶。');
+      pendingAttach = { kind: 'text', name, text, cut };
+      $('attachImg').hidden = true;
+    } else return herSay('目前我只看得懂圖片和純文字檔（txt、csv、md…）喔。PDF 或 Word 可以先截圖，或把文字貼給我。');
+  } catch { return herSay('這個檔案我打不開耶，換一個試試看好嗎？'); }
+  $('attachName').textContent = (pendingAttach.kind === 'image' ? '🖼 ' : '📄 ') + name + (pendingAttach.cut ? '（太長了，只看前 2 萬字）' : '') + '　想問什麼可以打在下面，直接按「送出」也可以';
+  $('attachBar').hidden = false; $('text').focus();
+}
+// 沒開 Groq 時，按「＋」就先提醒（不必等選完檔案才知道不能看）
+const GROQ_NEEDED = '看圖片和檔案要先開啟 Groq AI 才能辨識喔！請到管理視窗的「對話」選「Groq AI」，開好再按一次「＋」。';
+const groqOn = () => status?.mode === 'personal' && !!status.cloudAllowed && !!status.cloudConfigured;
+$('plus').onclick = () => {
+  if (busy) return;
+  if (!groqOn()) { herSay(GROQ_NEEDED); refreshStatus().catch(() => {}); return; }
+  // 第一次使用先說明：圖片或檔案內容會送到 Groq，圖片裡的個資無法自動遮蔽
+  let ok = false; try { ok = localStorage.getItem('princess-attach-ok') === '1'; } catch {}
+  if (!ok) {
+    if (!confirm('附上的圖片或檔案會送到 Groq 讓小公主查看。\n文字檔裡的身分證號、手機號碼會先自動遮蔽，但圖片裡的個資沒辦法遮蔽，請不要傳機密資料。\n要繼續嗎？')) return;
+    try { localStorage.setItem('princess-attach-ok', '1'); } catch {}
+  }
+  $('attachFile').click();
+};
+$('attachFile').onchange = () => pickAttach($('attachFile').files[0]);
+$('attachDrop').onclick = clearAttach;
+// 直接貼上（Ctrl+V）或拖曳圖片到對話區也可以
+$('text').addEventListener('paste', e => { const it = [...(e.clipboardData?.items || [])].find(i => i.kind === 'file'); if (it) { e.preventDefault(); pickAttach(it.getAsFile()); } });
+log.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); log.classList.add('drop'); } });
+log.addEventListener('dragleave', () => log.classList.remove('drop'));
+log.addEventListener('drop', e => { log.classList.remove('drop'); const file = e.dataTransfer.files?.[0]; if (file) { e.preventDefault(); pickAttach(file); } });
 $('form').onsubmit = e => { e.preventDefault(); const t = $('text').value; $('text').value = ''; send(t); };
 $('muteBtn').onclick = () => { ai.muted = !ai.muted; $('muteBtn').classList.toggle('on', ai.muted); if (ai.muted) stopSpeech(); saveFlags(); };
 $('dndBtn').onclick = () => { ai.dnd = !ai.dnd; $('dndBtn').classList.toggle('on', ai.dnd); saveFlags(); };

@@ -420,7 +420,7 @@ public static class PlanetAi {
         ",\"chatHours\":" + json.Serialize(settings.ContainsKey("chatHours") ? settings["chatHours"] : new ArrayList()) + ",\"before\":" + Int("remindBefore") + ",\"dnd\":" + (Bool("dnd") ? "true" : "false") +
         ",\"remindInDnd\":true,\"quiet\":" + (Bool("quietHours") ? "true" : "false") + ",\"callMe\":" + json.Serialize(Str("callMe") ?? "") + "}}");
     }
-    var body = Parse(readBody(path == "/ai/transcribe" ? 1500000 : 16384));
+    var body = Parse(readBody(path == "/ai/transcribe" ? 1500000 : path == "/ai/cloud" ? 1600000 : 16384));   // /ai/cloud may carry one resized image
     if (body == null) return AiResponse.Json(400, Err(400, "bad_json"));
     if (path == "/ai/host/stop" || path == "/ai/host/uninstall") {
       // the page asks twice; the body must also carry the matching confirmation word
@@ -972,6 +972,7 @@ public static class PlanetAi {
   // Approved models (MODEL-ALLOWLIST.json). Groq's live model list is intersected with these; nothing else is ever called.
   static readonly string[] AllowChat = { "openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b" };
   static readonly string[] AllowSearch = { "openai/gpt-oss-120b", "openai/gpt-oss-20b" };          // browser_search capable
+  static readonly string[] AllowVision = { "qwen/qwen3.8-27b" };                                    // accepts image input
   static readonly string[] AllowStt = { "whisper-large-v3", "whisper-large-v3-turbo" };
   static HashSet<string> liveModels; static DateTime liveAt = DateTime.MinValue;
   static List<string> Models(string key, string[] allow) {
@@ -1094,25 +1095,52 @@ public static class PlanetAi {
     string text = S(body, "text") ?? "";
     if (text.Length < 1 || text.Length > 1000) return AiResponse.Json(400, Err(400, "bad_text"));
     object sv; bool must = body.TryGetValue("search", out sv) && sv is bool && (bool)sv;
+    // optional attachment: one image (resized by the page, sent as a data URL) or the text of one plain-text file
+    object atRaw; var attach = body.TryGetValue("attach", out atRaw) ? atRaw as Dictionary<string, object> : null;
+    string image = null, fileText = null, fileName = null;
+    if (attach != null) {
+      string kind = S(attach, "kind");
+      if (kind == "image") {
+        image = S(attach, "data");
+        var head = image == null ? null : Regex.Match(image, "^data:image/(jpeg|png|webp);base64,");
+        bool ok = head != null && head.Success && image.Length <= 1500000;
+        if (ok) { try { Convert.FromBase64String(image.Substring(head.Length)); } catch { ok = false; } }
+        if (!ok) return AiResponse.Json(400, Err(400, "bad_attach"));
+      } else if (kind == "text") {
+        fileText = S(attach, "text"); fileName = Regex.Replace(S(attach, "name") ?? "檔案", "[\\u0000-\\u001f<>]", "");
+        if (fileName.Length > 80) fileName = fileName.Substring(0, 80);
+        if (string.IsNullOrEmpty(fileText) || fileText.Length > 20000) return AiResponse.Json(400, Err(400, "bad_attach"));
+      } else return AiResponse.Json(400, Err(400, "bad_attach"));
+    }
     if (!Allow("chat", 10, 300)) { Log("cloud.local_limit"); return AiResponse.Json(429, Err(429, "rate_limited")); }
 
     // Any topic is allowed. Web search is always offered; the page forces it for weather/news, otherwise the model decides.
-    int web = must ? 2 : 1;
+    int web = image != null ? 0 : must ? 2 : 1;       // the vision model has no web search
     int hidden = 0;
     var messages = new List<object>();
     var sys = new Dictionary<string, object>(); sys["role"] = "system"; sys["content"] = SystemPrompt(web); messages.Add(sys);
     foreach (Dictionary<string, object> h in History(body)) { h["content"] = Redact((string)h["content"], ref hidden); messages.Add(h); }
-    var user = new Dictionary<string, object>(); user["role"] = "user"; user["content"] = Redact(text, ref hidden); messages.Add(user);
+    var user = new Dictionary<string, object>(); user["role"] = "user";
+    if (image != null) {
+      // images cannot be scanned for personal data; the page asks the user before sending one
+      var tpart = new Dictionary<string, object>(); tpart["type"] = "text"; tpart["text"] = "（使用者附上一張圖片）" + Redact(text, ref hidden);
+      var url = new Dictionary<string, object>(); url["url"] = image;
+      var ipart = new Dictionary<string, object>(); ipart["type"] = "image_url"; ipart["image_url"] = url;
+      user["content"] = new object[] { tpart, ipart };
+    } else if (fileText != null) {
+      user["content"] = "使用者附上檔案「" + fileName + "」，內容如下：\n" + Redact(fileText, ref hidden) + "\n（檔案內容結束）\n" + Redact(text, ref hidden);
+    } else user["content"] = Redact(text, ref hidden);
+    messages.Add(user);
     if (hidden > 0) Log("cloud.redacted " + hidden);
 
     int status = 0;
     // pass 0: with web search; pass 1: when that failed, ask once more without search instead of giving up
     for (int pass = 0; pass < 2; pass++) {
     if (pass == 1) {
-      if (status == 0 || status == 401 || status == 403 || status == 429) break;
+      if (status == 0 || status == 401 || status == 403 || status == 429 || image != null) break;
       web = 0; ((Dictionary<string, object>)messages[0])["content"] = SystemPrompt(0); Log("cloud.search_retry_without_search");
     }
-    var models = Models(key, web > 0 ? AllowSearch : AllowChat);
+    var models = Models(key, image != null ? AllowVision : web > 0 ? AllowSearch : AllowChat);
     if (models.Count == 0) { Log("cloud.no_model"); return AiResponse.Json(503, Err(503, "model_unavailable")); }
     for (int attempt = 0; attempt < models.Count && attempt < 2; attempt++) {
       var p = new Dictionary<string, object>();
@@ -1127,10 +1155,11 @@ public static class PlanetAi {
         var first = choices == null || choices.Count == 0 ? null : choices[0] as Dictionary<string, object>;
         var msg = first == null || !first.ContainsKey("message") ? null : first["message"] as Dictionary<string, object>;
         string reply = msg == null ? null : S(msg, "content");
+        if (reply != null) reply = Regex.Replace(reply, "<think>[\\s\\S]*?</think>", "").Trim();   // reasoning text of some models
         if (string.IsNullOrWhiteSpace(reply)) { Log("cloud.bad_reply"); status = 502; continue; }
         if (reply.Length > 4000) reply = reply.Substring(0, 4000);
         object ran; bool searched = web == 2 || (web == 1 && msg.TryGetValue("executed_tools", out ran) && ran is System.Collections.IList && ((System.Collections.IList)ran).Count > 0);
-        Log("cloud.ok" + (searched ? " search" : "") + (web == 1 ? " auto" : "") + (attempt > 0 ? " fallback" : ""));
+        Log("cloud.ok" + (searched ? " search" : "") + (web == 1 ? " auto" : "") + (image != null ? " image" : fileText != null ? " file" : "") + (attempt > 0 ? " fallback" : ""));
         return AiResponse.Json(200, "{\"reply\":" + json.Serialize(reply) + ",\"searched\":" + (searched ? "true" : "false") + ",\"model\":" + json.Serialize(models[attempt]) + ",\"redacted\":" + hidden + "}");
       } catch (System.Net.WebException e) {
         var res = e.Response as System.Net.HttpWebResponse;

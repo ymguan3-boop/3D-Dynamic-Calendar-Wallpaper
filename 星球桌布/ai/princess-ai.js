@@ -390,15 +390,17 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     model_unavailable: 'Groq 現在沒有我需要的模型，可能需要更新程式喔。',
     cloud_disabled: 'Groq AI 目前沒有開啟喔。'
   };
-  async function cloudReply(text) {
+  async function cloudReply(text, attach) {
     const t = now().getTime();
     if (t - chatAt > 10 * 60e3) forgetChat();
     // 需要最新資料才上網搜尋；剛問完天氣又只回一個地名這類追問，沿用上一次的搜尋
-    const search = NEEDS_SEARCH.test(text) || (lastSearch && text.length <= 12 && /呢[？?]?$|^那|明天|後天|週末|[縣市區][？?]?$/.test(text));
+    const search = !attach && (NEEDS_SEARCH.test(text) || (lastSearch && text.length <= 12 && /呢[？?]?$|^那|明天|後天|週末|[縣市區][？?]?$/.test(text)));
     try {
-      const reply = cleanReply(await api.cloud(text, { search, history: chat.slice(-8) }));
+      const reply = cleanReply(await api.cloud(text, { search, history: chat.slice(-8), ...(attach ? { attach } : {}) }));
       if (!reply) throw new Error('gateway_error');
-      chat = [...chat, { role: 'user', content: text }, { role: 'assistant', content: reply }].slice(-8); chatAt = t; lastSearch = search;
+      // 聊天紀錄只記「附了什麼」，不重送圖片或整個檔案
+      const said = attach ? `${attach.kind === 'image' ? '（附上一張圖片）' : `（附上檔案「${attach.name}」）`}${text}` : text;
+      chat = [...chat, { role: 'user', content: said }, { role: 'assistant', content: reply }].slice(-8); chatAt = t; lastSearch = search;
       return R(reply, 'talk', { source: 'L3', searched: search });
     } catch (e) { return { failed: CLOUD_ERROR[e.code || e.message] || '雲端現在沒有回應，等一下再問我一次好嗎？' }; }
   }
@@ -559,6 +561,15 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     return R(greeting(), 'happy', { gesture: 'wave', proactive: true });
   }
 
+  // 「＋」附上圖片或文字檔請她看：只在 Groq 模式，直接交給 Groq，不走行程判斷
+  async function askAbout(text, attach) {
+    const m = await currentMode();
+    if (m.mode !== 'personal' || !m.cloud || !api.cloud) return R('看圖片和檔案要先開啟 Groq AI 喔！到管理視窗的「對話」選 Groq AI 就可以了。', 'wow');
+    const q = String(text || '').trim().slice(0, 1000) || (attach.kind === 'image' ? '請幫我看看這張圖片，說明一下內容。' : '請幫我看看這個檔案，整理重點給我。');
+    const r = await cloudReply(q, attach);
+    if (!r.failed) return r;
+    return R(r.failed === CLOUD_ERROR.model_unavailable ? 'Groq 現在沒有能看圖片的模型耶，可以先把圖片裡的文字打給我，或晚點再試試看。' : r.failed, 'sad');
+  }
   // 確認卡片上的「修改」：只改要登記的行程名稱，日期時間不變；改完重新送出一張新的確認
   async function editPending(titles) {
     const p = pending;
@@ -572,7 +583,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
   }
 
   return {
-    handle, proactiveGreeting, askCareTimes, editPending,
+    handle, proactiveGreeting, askCareTimes, editPending, ask: askAbout,
     confirm: () => pending ? (pending.op === 'memdel' ? commitForget() : commitPending()) : Promise.resolve(R('現在沒有需要確認的事情喔。')),
     set familiarity(v) { familiarity = Math.max(0, Math.min(3, v | 0)); }, get familiarity() { return familiarity; },
     set quietHours(v) { quiet = { ...quiet, ...v }; },

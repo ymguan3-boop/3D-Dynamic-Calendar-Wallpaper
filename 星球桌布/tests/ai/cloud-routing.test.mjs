@@ -103,3 +103,20 @@ test('請她做事的句子不先送去整理行程，直接聊天；長問題�
   await a.handle(long);
   assert.equal(log.at(-1).text, long);
 });
+test('「＋」附件：沒開 Groq 會提醒；開了就把圖片或檔案交給 Groq，聊天紀錄只記附了什麼', async () => {
+  const off = createPrincessAI({ now: () => NOW, random: () => 0, api: { mode: async () => ({ mode: 'official' }), cloud: async () => 'x' } });
+  assert.match((await off.ask('這是什麼', { kind: 'image', data: 'data:image/jpeg;base64,AAAA' })).reply, /先開啟 Groq AI/);
+  const log = [];
+  const on = createPrincessAI({ now: () => NOW, random: () => 0, api: { mode: async () => ({ mode: 'personal', cloud: true }), cloud: async (text, opts) => { log.push({ text, ...opts }); return '這是一隻貓喔。'; } } });
+  const r = await on.ask('', { kind: 'image', data: 'data:image/jpeg;base64,AAAA', name: 'cat.jpg' });
+  assert.equal(r.reply, '這是一隻貓喔。');
+  assert.equal(log[0].attach.kind, 'image');
+  assert.equal(log[0].search, false);
+  assert.match(log[0].text, /看看這張圖片/);
+  await on.ask('重點是什麼', { kind: 'text', text: '會議紀錄……', name: '紀錄.txt' });
+  await on.handle('謝謝你');
+  const hist = JSON.stringify(log.at(-1).history);
+  assert.ok(hist.includes('（附上一張圖片）') && hist.includes('（附上檔案「紀錄.txt」）重點是什麼'));
+  assert.ok(!hist.includes('base64') && !hist.includes('會議紀錄……'));
+  assert.equal(log.at(-1).attach, undefined);
+});
