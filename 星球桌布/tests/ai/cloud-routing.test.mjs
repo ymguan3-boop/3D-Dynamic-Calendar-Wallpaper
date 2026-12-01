@@ -47,6 +47,33 @@ test('行事曆內容不會進入雲端上下文', async () => {
   assert.ok(!JSON.stringify(log).includes('機密會議'));
   assert.ok(!JSON.stringify(log).includes('開會'));
 });
-test('雲端回覆清掉引用記號、網址與表情符號', () => {
-  assert.equal(cleanReply('**晴天**【2†L6-L10】喔 [氣象署](https://a.b) 😊\n- 明天見'), '晴天喔 氣象署 - 明天見');
+test('雲端回覆清掉引用記號、網址、表情符號與條列符號，保留分段', () => {
+  assert.equal(cleanReply('**晴天**【2†L6-L10】喔 [氣象署](https://a.b) 😊\n- 明天見'), '晴天喔 氣象署\n明天見');
+  assert.equal(cleanReply('第一段\n\n\n第二段'), '第一段\n第二段');
+});
+test('Groq 模式不限話題：請她做事時，就算有日期也交給 Groq，不當成行程', () => {
+  for (const t of ['把這句翻成英文：我明天要開會', '幫我想一個星期六的家庭出遊行程', '中華隊昨天比賽贏了嗎', '幫我規劃明天下午的工作',
+                   '幫我寫一封信給老闆說明天請假', '美國總統是誰', '幫我算 365 乘以 24', '解釋一下什麼是通膨', '最近有什麼好看的電影']) assert.equal(route(t), true, t);
+  // 明確的行程動作仍在本機處理
+  for (const t of ['幫我登記星期六家庭出遊', '取消明天的會議', '明天有什麼行程', '提醒我明天下午寫報告']) assert.equal(route(t), false, t);
+});
+test('請她做事的句子不先送去整理行程，直接聊天；長問題不截斷', async () => {
+  const log = [], parsed = [];
+  const a = createPrincessAI({
+    now: () => NOW, random: () => 0,
+    api: {
+      calendar: async () => ({ events: [], rev: 1 }), state: async () => ({ residents: {}, total: 0 }),
+      propose: async () => ({ confirmToken: 't' }), commit: async () => ({ ok: true }),
+      mode: async () => ({ mode: 'personal', cloud: true, cloudCalendar: true }),
+      cloudParse: async t => { parsed.push(t); return { intent: 'add', items: [{ date: '2026-11-28', time: '', title: '工作' }] }; },
+      cloud: async (text, opts) => { log.push({ text, ...opts }); return '第一、先回信。\n第二、整理報告。'; }
+    }
+  });
+  const r = await a.handle('幫我規劃明天下午的工作');
+  assert.equal(parsed.length, 0);
+  assert.equal(r.confirm, undefined);
+  assert.equal(r.reply, '第一、先回信。\n第二、整理報告。');
+  const long = '請幫我翻成英文：' + '我們明天會到現場查核設備的維護紀錄。'.repeat(20);
+  await a.handle(long);
+  assert.equal(log.at(-1).text, long);
 });

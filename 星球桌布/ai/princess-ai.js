@@ -2,7 +2,7 @@
 // 行事曆相關一律走本機（L1）：解析 → 向本機服務取得確認權杖 → 使用者確認 → 本機服務寫入。
 // 非行事曆聊天依模式：公務模式只用 L1 情境模板；裝置端／個人模式在可用時才交給 L2／L3，且不給任何系統操作權。
 // 回覆契約：{ reply, emotion, gesture, action, event?, events?, confirm?, choices?, source }
-import { classify, normalize, describeDate, describeTime, ymd, WEEK_NAME } from './local-intent.js';
+import { classify, normalize, describeDate, describeTime, ymd, WEEK_NAME, parseCareSlots, describeCareSlots } from './local-intent.js';
 
 export const ACTIONS = ['none', 'calendar_query', 'calendar_add', 'calendar_update', 'calendar_delete'];
 export const EMOTIONS = ['idle', 'blink', 'happy', 'talk', 'shy', 'star', 'sad', 'wow'];
@@ -16,15 +16,21 @@ const STORY_UNLOCK = [2, 3, 4, 6];
 /* 開啟 Groq 時哪些話交給雲端。行事曆的新增、修改、刪除、查詢一律留在本機。 */
 const CHAT_MARK = /多少|幾度|嗎|吗|呢|什麼|什么|怎麼|怎么|如何|為什麼|为什么|哪|誰|谁|推薦|推荐|適合|适合|好不好|要不要|可不可以|會不會|請問|聊|覺得|觉得|幫我查|帮我查|查一下|告訴我|告诉我/;
 const NEEDS_SEARCH = /天氣|天气|氣溫|气温|下雨|降雨|帶傘|带伞|颱風|台风|地震|停班|停課|新聞|新闻|時事|頭條|股價|股市|股票|匯率|汇率|油價|金價|比賽|比分|戰績|賽事|上映|最新消息|最新新聞|最近的新聞|景點|營業|開放時間|票價|上網查|搜尋|搜索|查一下|現在.{0,8}(多少|價)/;
+// 開啟 Groq 時，請她做事（寫信、翻譯、解釋、規劃、計算、查資料……）就算句子裡有日期，也交給 Groq，不當成行程
+const GENERAL_TASK = /翻譯|翻译|翻成|譯成|英文|日文|韓文|寫一?[封篇段份首則個]|幫我寫|帮我写|擬一?[封份篇]|草稿|潤飾|改寫|解釋|解释|介紹|介绍|說明一下|規劃|规划|計畫一下|建議|建议|推薦|推荐|想一?[個些幾]|點子|教我|食譜|怎麼煮|怎麼做|算一下|計算|乘以|除以|摘要|重點|總結|比賽|贏了|輸了|股價|新聞|天氣|帶傘/;
+const CAL_VERB = /登記|登记|記下|记下|記一下|记一下|新增|加入|排入|排進|行事曆|行事历|取消|刪除|删除|改到|延到|移到|提前到|提醒我|有什麼行程|有哪些行程|有沒有行程|行程表|我的行程/;
+export const isGeneralTask = (p, text) => /^calendar_/.test(p.intent) && GENERAL_TASK.test(String(text)) && !CAL_VERB.test(String(text));
 const LOCAL_FALLBACK = ['greet', 'self_intro', 'feeling', 'story', 'praise', 'thanks', 'bye', 'residents', 'planet'];
 export function goesToCloud(p, text) {
   const s = String(text);
+  if (isGeneralTask(p, s)) return true;
   switch (p.intent) {
     case 'outside_info': case 'unknown': case 'greet': case 'self_intro': case 'feeling': case 'story': case 'praise': case 'thanks': return true;
     case 'calendar_query': return !!p.weakQuery && (CHAT_MARK.test(s) || NEEDS_SEARCH.test(s));
     case 'calendar_add': return !!p.looseAdd && CHAT_MARK.test(s);
     case 'calendar_delete': case 'calendar_update': return !p.date && /怎麼|怎么|如何|為什麼|为什么/.test(s);
-    case 'residents': case 'planet': return !/星球|居民|你家|你那|玫瑰|火山|路燈|路灯|樹苗|树苗|幾隻|几只/.test(s);
+    case 'residents': return !/星球|居民|你家|你那|玫瑰|火山|路燈|路灯|樹苗|树苗|幾隻|几只/.test(s);
+    case 'planet': return /妳|你/.test(s) && CHAT_MARK.test(s) && !/幾隻|几只|有哪些/.test(s) || !/星球|居民|你家|你那|玫瑰|火山|路燈|路灯|樹苗|树苗|幾隻|几只/.test(s);
     case 'help': return !/你(會|能|可以)|你会|有什麼功能|使用說明/.test(s);
     case 'time_now': return /美國|日本|韓國|英國|倫敦|紐約|東京|巴黎|時差/.test(s);
     case 'mute': case 'dnd_on': return s.length > 10 && CHAT_MARK.test(s);
@@ -36,7 +42,7 @@ export function cleanReply(text) {
   return String(text || '')
     .replace(/<[^>]*>/g, '').replace(/【[^】]*】|\[\d+\]/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, '')
     .replace(/[*#|>_~\x60]+/g, '').replace(/\p{Extended_Pictographic}/gu, '')
-    .replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/\s*\n+\s*/g, ' ').trim().slice(0, 600);
+    .replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/[ \t]*\n\s*/g, '\n').replace(/^[ \t]*[-•‧·]\s+/gm, '').trim().slice(0, 3000);
 }
 const SPECIES = { fox: '狐狸', sheep: '綿羊', rabbit: '兔子', snake: '小蛇', bird: '小鳥', butterfly: '蝴蝶',
   unicorn: '獨角獸', frog: '青蛙', swan: '天鵝', dragon: '小龍', turtle: '海龜', crab: '螃蟹', dolphin: '海豚', parrot: '鸚鵡', elf: '小精靈', reindeer: '麋鹿', husky: '哈士奇', penguin: '企鵝' };
@@ -69,6 +75,7 @@ function similar(a, b) {
    api.device?(text)                → 裝置端模型（L2）回答字串；不可用時不提供
    api.cloud?(text)                 → 雲端閘道（L3）回答字串；不可用時不提供 */
 export function createPrincessAI({ api, now = () => new Date(), random = Math.random, toTraditional = s => s } = {}) {
+  let recent = [];         // 剛剛列出或談到的行程：「這個行程」「那些」指的就是它們
   let pending = null;      // 等待確認：{ kind:'confirm', op, event, requestId, token, summary }
   let ask = null;          // 等待補充：{ kind:'title'|'date'|'weekday'|'choose'|'time', draft, choices }
   let muted = false, dnd = false;
@@ -83,7 +90,12 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
   function greeting() {
     const h = now().getHours();
     const part = h < 5 ? '夜深了' : h < 11 ? '早安' : h < 14 ? '午安' : h < 18 ? '午安' : '晚安';
-    return pick([`${part}唷！我是住在小星球上的小公主，今天想做什麼呢？`, `${part}唷！星球上的大家都很好喔，要不要來看一下今天的行程啊？`, `${part}呀！有什麼事情需要我幫忙嗎？`], random);
+    // 對「男朋友」充滿好奇：打招呼時順便問他的事
+    const ask = h < 11 ? ['今天早餐吃了什麼呀？', '昨天晚上睡得好嗎？', '今天有什麼計畫，可以偷偷告訴我嗎？']
+      : h < 14 ? ['午餐吃了沒？吃了什麼好吃的？', '上午忙不忙呀？', '早上有發生什麼有趣的事嗎？']
+      : h < 18 ? ['下午累不累？有沒有記得喝水？', '今天工作順利嗎？跟我說說嘛～', '你現在在忙什麼呀？我好好奇喔！']
+      : ['今天過得怎麼樣？我一直在等你來找我耶。', '晚餐吃了嗎？吃什麼呀？', '今天有沒有什麼開心或煩惱的事，想跟我說的？'];
+    return pick([`${part}唷！你終於來找我了～${pick(ask, random)}`, `${part}呀！我剛剛還在想你呢，${pick(ask, random)}`, `${part}！${pick(ask, random)}`], random);
   }
   async function residentsReply() {
     let st;
@@ -110,6 +122,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     else if (p.date) { from = to = p.date; label = describeDate(p.date); }
     else { const t = ymd(now()); from = t; to = '9999-12-31'; label = '接下來'; }
     const list = cal.events.filter(e => e.date >= from && e.date <= to).sort((a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')));
+    recent = list.slice(0, 10);
     if (!list.length) return R(`${label}沒有行程耶，可以好好休息一下喔～`, 'happy', { action: 'calendar_query', events: [] });
     const shown = list.slice(0, 5).map(shortLine).join('、');
     const more = list.length > 5 ? `，還有另外 ${list.length - 5} 個` : '';
@@ -145,10 +158,85 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     if (draft.yearAssumed) notes.push('今年的這天已經過了，我記在明年，');
     return proposeOp('add', event, notes.join(''));
   }
+  // 批次行程的一行：今天（115/12/1）整天「查核」、12/7（一）上午 9:00「台北開會」
+  function batchLine(e) {
+    const [y, m, d] = e.date.split('-').map(Number);
+    const diff = Math.round((new Date(y, m - 1, d) - new Date(now().getFullYear(), now().getMonth(), now().getDate())) / 864e5);
+    const rel = { '-3': '大前天', '-2': '前天', '-1': '昨天', 0: '今天', 1: '明天', 2: '後天', 3: '大後天' }[diff];
+    const day = `${y - 1911}/${m}/${d}`;
+    const when = rel ? `${rel}（${day}）` : `${day}（${WEEK_NAME[new Date(y, m - 1, d).getDay()]}）`;
+    return `${when}${e.time ? describeTime(e.time) : '整天'}「${e.title}」`;
+  }
+  // 一句話好幾個行程：一次列出、一次確認、一次寫入（全部成功或全部不寫）
+  async function batchFlow(p) {
+    clear();
+    if (p.tooMany) return R('一次最多只能記 31 個行程喔，可以分成幾次跟我說嗎？', 'wow');
+    const events = p.events.map(e => ({ title: toTraditional(e.title).slice(0, 40), date: e.date, time: e.time || '' }));
+    let cal; try { cal = await calendar(); } catch { cal = { events: [] }; }
+    const dups = events.filter(ev => cal.events.some(e => e.date === ev.date && (e.time || '') === ev.time && e.title === ev.title)).length;
+    const requestId = newRequestId();
+    let res;
+    try { res = await api.propose({ requestId, op: 'add', events }); }
+    catch (e) { return R(`這些行程我沒辦法送出：${e.message || '本機服務沒有回應'}。`, 'sad'); }
+    pending = { kind: 'confirm', op: 'add', events, requestId, token: res.confirmToken };
+    const notes = [];
+    if (p.notes?.includes('period')) notes.push('沒說幾點的，我先把早上記成 9 點、下午記成 2 點，之後可以再改，');
+    if (p.notes?.includes('pm')) notes.push('沒說上下午的，我先當作是下午，');
+    if (dups) notes.push(`其中 ${dups} 個跟已經有的行程一模一樣，`);
+    const summary = `記下 ${events.length} 個行程：` + events.map(batchLine).join('、');
+    return R(`${notes.join('')}要幫你${summary}嗎？跟我說「好」，或是按「確認」就可以囉。`, 'talk', { action: 'calendar_add', events, confirm: { requestId, summary } });
+  }
+  // 批次的一行：取消／登記 某天「X」，或 改 明天（…）整天「X」→ 大後天（…）
+  function opLine(o) {
+    if (o.op === 'update') { const to = batchLine(o.event).replace(/「[^」]*」$/, ''); return `改 ${batchLine({ ...o.event, ...o.from })}→ ${to}`; }
+    return (o.op === 'delete' ? '取消 ' : '登記 ') + batchLine(o.event);
+  }
+  // 一句話裡的取消＋登記（或好幾天的取消）：先找出要取消的行程，全部列出後一次確認、一次寫入
+  async function opsFlow(p) {
+    clear();
+    let cal; try { cal = await calendar(); } catch { return R('我現在讀不到行事曆，請確認桌布正在執行。', 'sad'); }
+    const ops = [], missing = [];
+    // 找出要取消／要改期的行程：「這個行程」用剛剛談到的；沒說名稱就是那天的每一個行程（全部列出來讓你確認）
+    const sources = f => {
+      const t = toTraditional(f.title || ''), match = e => (!t || similar(e.title, t) >= .5) && (!f.time || (e.time || '') === f.time);
+      if (f.refers && !f.dates.length) {
+        const ids = new Set(recent.map(e => e.id)), hits = cal.events.filter(e => ids.has(e.id) && match(e));
+        if (!hits.length) missing.push(recent.length ? '剛剛說的行程' : '你說的「這個行程」（我們還沒談到任何行程）');
+        return hits;
+      }
+      const all = [];
+      for (const date of f.dates) {
+        const hits = cal.events.filter(e => e.date === date && match(e));
+        if (!hits.length) missing.push(t ? `${batchLine({ date, time: f.time || '', title: t }).replace(/整天/, '')}` : `${batchLine({ date, time: '', title: '' }).replace(/整天「」$/, '')}的行程（那天沒有行程）`);
+        all.push(...hits);
+      }
+      return all;
+    };
+    const has = id => ops.some(x => x.event.id === id);
+    for (const o of p.ops) {
+      if (o.op === 'delete') { for (const e of sources(o)) if (!has(e.id)) ops.push({ op: 'delete', event: { id: e.id, title: e.title, date: e.date, time: e.time || '' } }); }
+      else if (o.op === 'move') {
+        for (const e of sources(o.from)) if (!has(e.id))
+          ops.push({ op: 'update', from: { date: e.date, time: e.time || '' }, event: { id: e.id, title: e.title, date: o.to.date || e.date, time: o.to.time ?? (e.time || '') } });
+      } else for (const e of o.events) ops.push({ op: 'add', event: { title: toTraditional(e.title).slice(0, 40), date: e.date, time: e.time || '' } });
+    }
+    if (!ops.some(o => o.op !== 'add')) return R(`${missing.join('、')}，所以沒有可以取消或改期的行程喔。`, 'sad');
+    if (ops.length > 31) return R('一次最多只能改 31 個行程喔，可以分成幾次跟我說嗎？', 'wow');
+    const requestId = newRequestId();
+    let res;
+    try { res = await api.propose({ requestId, op: 'batch', ops }); }
+    catch (e) { return R(`這些變更我沒辦法送出：${e.message || '本機服務沒有回應'}。`, 'sad'); }
+    pending = { kind: 'confirm', op: 'batch', ops, requestId, token: res.confirmToken };
+    const summary = ops.map(opLine).join('；');
+    recent = ops.filter(o => o.op !== 'delete').map(o => o.event);
+    const note = missing.length ? `${missing.join('、')}找不到，先跳過。` : '';
+    return R(`${note}要幫你${summary}嗎？跟我說「好」，或是按「確認」就可以囉。`, 'talk', { action: 'calendar_batch', ops, confirm: { requestId, summary } });
+  }
   async function findTargets(p) {
     const cal = await calendar();
     const today = ymd(now());
     let list = cal.events.filter(e => (p.date ? e.date === p.date : e.date >= today));
+    if (p.refers && recent.length) { const ids = new Set(recent.map(e => e.id)); list = cal.events.filter(e => ids.has(e.id) && (!p.date || e.date === p.date)); }
     const t = p.title ? toTraditional(p.title) : '';
     if (t) list = list.filter(e => similar(e.title, t) >= .5);
     return list.sort((a, b) => (a.date + (a.time || '99')).localeCompare(b.date + (b.time || '99')));
@@ -156,7 +244,8 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
   async function changeFlow(p, op) {
     let list;
     try { list = await findTargets(p); } catch { return R('我現在讀不到行事曆，請確認桌布正在執行。', 'sad'); }
-    if (!list.length) { clear(); return R('我找不到符合的行程耶，可以說得更清楚一點嗎？例如「刪除明天的聚餐」。', 'sad'); }
+    if (!list.length) { clear(); return R(p.refers && !recent.length ? '你說的是哪一個行程呢？可以直接說日期和名稱，例如「取消明天的聚餐」。' : p.date && !p.title ? `${describeDate(p.date)}沒有行程喔。` : `我找不到${p.date ? describeDate(p.date) + '的' : ''}「${p.title || '行程'}」耶，可以說得更清楚一點嗎？`, 'sad'); }
+    recent = list.slice(0, 10);
     if (list.length > 1) {
       ask = { kind: 'choose', op, p, choices: list.slice(0, 6) };
       return R(`有 ${list.length} 個符合的行程：${list.slice(0, 6).map((e, i) => `${i + 1}. ${shortLine(e)}`).join('　')}。是第幾個呢？`, 'talk', { choices: list.slice(0, 6).map((e, i) => ({ label: `${i + 1}. ${shortLine(e)}`, say: `第${i + 1}個` })) });
@@ -175,6 +264,9 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
       await api.commit({ requestId: p.requestId, confirmToken: p.token });
     } catch (e) { return R(`沒有成功：${e.message || '本機服務沒有回應'}。行程沒有被修改。`, 'sad'); }
     const done = p.op === 'add' ? '記好囉' : p.op === 'update' ? '改好囉' : '刪掉囉';
+    if (p.event && p.op !== 'delete') recent = [p.event];
+    if (p.ops) return R(`好了！${p.ops.map(o => '已' + opLine(o)).join('；')}。`, 'happy', { gesture: 'thumb', action: 'calendar_batch', ops: p.ops, committed: true });
+    if (p.events) return R(`${done}！一共 ${p.events.length} 個行程：${p.events.map(batchLine).join('、')}。`, 'happy', { gesture: 'thumb', action: 'calendar_add', events: p.events, committed: true });
     return R(`${done}！${eventLine(p.event)}。`, 'happy', { gesture: p.op === 'add' ? 'thumb' : '', action: 'calendar_' + p.op, event: p.event, committed: true });
   }
 
@@ -212,9 +304,28 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     catch { return R('沒有刪掉耶，請到管理視窗刪除看看。', 'sad'); }
   }
 
+  /* ---------- 喜歡被關心的時段（「自訂」主動問候） ---------- */
+  const CARE_Q = '你喜歡我在什麼時候關心你呢？可以說「早上、中午、晚上」，或是「早上 8 點到 10 點之間問候 2 次」喔～';
+  function askCareTimes() { ask = { kind: 'careTimes', tries: 0 }; return R('我想多了解你一點！' + CARE_Q, 'shy', { gesture: 'wave', careAsk: true }); }
+  async function saveCareTimes(slots) {
+    if (!api.careSlots) return R('我現在沒辦法記下這個時間耶，請到管理視窗設定。', 'sad');
+    try { await api.careSlots(slots); }
+    catch { return R('剛剛沒有存成功，等一下再跟我說一次好嗎？', 'sad'); }
+    if (!slots.length) return R('好喔！那我就照你平常來找我聊天的時間關心你，越聊我會越懂你的習慣～', 'happy', { gesture: 'thumb', careSlots: [] });
+    return R(`好喔！我會在${describeCareSlots(slots)}主動關心你。想改的話，隨時跟我說「改成晚上關心我」就好～`, 'happy', { gesture: 'thumb', careSlots: slots });
+  }
+
   /* ---------- 補充問答 ---------- */
   async function continueAsk(text, p) {
     const a = ask;
+    if (a.kind === 'careTimes') {
+      const slots = parseCareSlots(text);
+      if (slots) { ask = null; return saveCareTimes(slots); }
+      if (/都可以|隨便|随便|你決定|你决定|不知道|看你|沒差|没差|都行|都好/.test(normalize(text))) { ask = null; return saveCareTimes([]); }
+      // 不是在回答時段：先處理他現在說的事，之後再輕輕提醒一次（不會把別的話當成「都可以」）
+      if ((p.intent === 'unknown' || p.intent === 'empty') && normalize(text).length <= 6) { a.tries++; return R('嗯…我還聽不太出來是什麼時間耶。' + CARE_Q, 'wow'); }
+      ask = null; careLater = true; return null;
+    }
     if (a.kind === 'title') { ask = null; return addFlow({ ...a.draft, title: normalize(text).slice(0, 40) }); }
     if (a.kind === 'date') { if (p.date) { ask = null; return addFlow({ ...a.draft, date: p.date, time: a.draft.time || p.time, issues: [] }); } return R('還是聽不出是哪一天，可以說「下週一」或「12 月 3 號」。', 'wow'); }
     if (a.kind === 'time') { if (p.time) { ask = null; return addFlow({ ...a.draft, time: p.time, issues: a.draft.issues.filter(i => i !== 'ambiguous_time') }); } return R('可以再說一次幾點嗎？', 'wow'); }
@@ -282,21 +393,88 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     } catch (e) { return { failed: CLOUD_ERROR[e.code || e.message] || '雲端現在沒有回應，等一下再問我一次好嗎？' }; }
   }
 
+  /* ---------- Groq 幫忙整理行程（Groq 不能寫入，只回傳欄位；一樣列出來請使用者確認） ---------- */
+  const CAL_INTENTS = ['calendar_add', 'calendar_add_batch', 'calendar_batch', 'calendar_delete', 'calendar_update'];
+  const SCHED_CUE = /行程|登記|登记|記下|记下|安排|取消|刪除|删除|改到|延到|開會|开会|會議|会议|查核|稽核|會勘|回診|看診|出差|拜訪|聚餐|上課|研習|報告|簡報|值班|提醒我|星期|禮拜|週[一二三四五六日天]|今天|明天|後天|下週|下禮拜|[0-9一二三四五六七八九十]+(號|日|點)/;
+  const MESSY = /那邊|那裡|這邊|那个|的工作|一下|約在|约在|跟|和|與|与|一起|的事|事情|處理|处理|要|去|先|再|喔|啦|吧/;
+  function needsCloudParse(p, text) {
+    if (p.intent === 'unknown') return SCHED_CUE.test(text);
+    if (p.intent === 'calendar_add') return !!(p.looseAdd || !p.date || !p.title || MESSY.test(p.title) || p.title.length > 10);
+    if (p.intent === 'calendar_add_batch') return (p.events || []).some(e => MESSY.test(e.title) || e.title.length > 10);
+    return false;   // 取消、改期、批次取消：本機已經能準確找出行程
+  }
+  async function cloudCalendar(text, p) {
+    if (!api.cloudParse) return null;
+    const m = await currentMode();
+    if (m.mode !== 'personal' || !m.cloud || m.cloudCalendar === false) return null;
+    if (p.refers || p.ops?.some(o => (o.from || o).refers)) return null;          // 「這個行程」靠本機記得的上下文
+    let g; try { g = await api.cloudParse(text); } catch { return null; }
+    const items = (g?.items || []).filter(it => it && /^\d{4}-\d{2}-\d{2}$/.test(it.date));
+    if (!g || g.intent === 'none' || !items.length) return null;
+    // 本機已經算出日期時，Groq 的日期要一樣才採用（防止雲端算錯日期）
+    const localDates = new Set([p.date, ...(p.events || []).map(e => e.date), ...(p.ops || []).flatMap(o => (o.from || o).dates || (o.events || []).map(e => e.date))].filter(Boolean));
+    const cloudDates = new Set(items.map(it => it.date));
+    if (localDates.size && (localDates.size !== cloudDates.size || [...localDates].some(d => !cloudDates.has(d)))) return null;
+    const note = '我請 Groq 幫忙整理了一下，';
+    const tag = r => (r && r.confirm ? { ...r, reply: note + r.reply, source: 'L3', groq: true } : r);
+    if (g.intent === 'add') {
+      if (items.some(it => !it.title)) return null;
+      const ev = items.map(it => ({ date: it.date, time: it.time || (localDates.size === 1 && p.time) || '', title: it.title }));
+      return tag(ev.length === 1 ? await addFlow({ ...ev[0], issues: [] }) : await batchFlow({ events: ev, notes: [] }));
+    }
+    const ops = g.intent === 'delete'
+      ? items.map(it => ({ op: 'delete', dates: [it.date], time: it.time || '', title: it.title || '' }))
+      : items.map(it => ({ op: 'move', from: { op: 'delete', dates: [it.date], time: it.time || '', title: it.title || '' }, to: { date: g.to?.date || null, time: g.to?.time || null } }));
+    if (g.intent === 'move' && !g.to?.date && !g.to?.time) return null;
+    return tag(await opsFlow({ ops }));
+  }
+
   /* ---------- 主入口 ---------- */
-  async function handle(rawText) {
-    const text = String(rawText || '').slice(0, 200);
+  // 這些意圖代表使用者換了話題，正在補問的事情就先放下
+  const NEW_TOPIC = ['calendar_add_batch', 'calendar_batch', 'calendar_update', 'calendar_delete', 'memory_add', 'memory_query', 'memory_forget', 'care_times',
+    'residents', 'planet', 'help', 'time_now', 'date_today', 'outside_info', 'mute', 'unmute', 'dnd_on', 'dnd_off', 'self_intro', 'bye'];
+  let careLater = false;   // 問喜歡的時段時他聊了別的：回答完再提醒一次
+  let laterNote = '';      // 補問或確認中換了話題：回答完新話題後補一句剛剛的事
+  let dropped = '';        // 剛剛放下的確認（之後只回「好」「不要」時說明）
+  const withCareLater = r => {
+    if (!r) return r;
+    if (laterNote && !r.confirm && !r.choices) { r = { ...r, reply: r.reply + laterNote }; laterNote = ''; }
+    if (!careLater || r.confirm || r.choices || ask) return r;
+    careLater = false; ask = { kind: 'careTimes', tries: 1 };
+    return { ...r, reply: r.reply + '對了，你還沒跟我說喜歡我在什麼時候關心你耶，早上、中午還是晚上呢？' };
+  };
+  const pendingName = pd => pd.op === 'batch' ? '那幾個行程的變更' : pd.op === 'memdel' ? '忘記那件事' : `「${pd.event?.title || pd.events?.[0]?.title || '行程'}」${pd.events?.length > 1 ? `等 ${pd.events.length} 個行程` : ''}`;
+  async function handle(rawText) { return withCareLater(await handleInner(rawText)); }
+  async function handleInner(rawText) {
+    const text = String(rawText || '').slice(0, 1000);
     const p = classify(text, { now: now(), pending: !!pending });
     if (p.intent === 'empty') return R('我在聽喔，想跟我說什麼呢？', 'happy');
     if (pending) {
       if (p.intent === 'confirm_yes') return pending.op === 'memdel' ? commitForget() : commitPending();
-      if (p.intent === 'confirm_no') { const op = pending.op; clear(); return R(op === 'memdel' ? '好喔，那我繼續記得。' : op === 'add' ? '好喔，那就先不記囉。' : '好喔，那就保持原樣不改囉。', 'happy'); }
-      pending = null;     // 換了話題：放棄這次確認，不寫入
-    }
+      if (p.intent === 'confirm_no') { const op = pending.op; clear(); return R(op === 'memdel' ? '好喔，那我繼續記得。' : op === 'batch' ? '好喔，那就都先不動囉。' : op === 'add' ? '好喔，那就先不記囉。' : '好喔，那就保持原樣不改囉。', 'happy'); }
+      // 換了話題：放棄這次確認，不寫入；回答完新話題再說一聲
+      const name = pendingName(pending), verb = pending.op === 'add' ? '記' : pending.op === 'memdel' ? '做' : '改';
+      laterNote = `（剛剛${pending.op === 'add' ? '要記的' : ''}${name}我先不${verb}囉，需要的話再跟我說一次。）`;
+      dropped = laterNote; pending = null;
+    } else if (dropped && /^(好|好的|好啊|好喔|對|是|確定|確認|ok|可以|不要|不用|算了|取消)(啊|喔|呀|的|吧)?$/i.test(normalize(text))) {
+      dropped = ''; return R('剛剛那個我已經先放下了喔，要的話再完整跟我說一次，我馬上幫你處理！', 'shy');
+    } else dropped = '';
     if (ask) {
-      // 補問中又說了一句完整的新指令（有標題的新增、修改、刪除）：放棄舊的補問，改處理新指令
-      const fresh = ask.kind !== 'title' && ((p.intent === 'calendar_add' && p.title) || p.intent === 'calendar_update' || p.intent === 'calendar_delete');
-      if (fresh) ask = null;
+      // 補問中換了話題（明確的新指令，例如查行程、批次登記、取消、記憶、居民…）：放棄舊的補問，改處理新的話題。
+      // 只說「明天」「第 2 個」這種短回答，還是當成在回答她的問題。
+      const fresh = ask.kind !== 'careTimes' && (NEW_TOPIC.includes(p.intent) || (p.intent === 'calendar_query' && !p.weakQuery) ||
+        (ask.kind !== 'title' && p.intent === 'calendar_add' && p.title) || (ask.kind === 'title' && p.intent === 'calendar_add' && p.title && p.date));
+      const question = /[？?]$|嗎$|呢$|妳|你|什麼|什么|怎麼|怎么|為什麼|为什么|如何|好不好|要不要|該不該/.test(normalize(text));
+      if (!fresh && ask.kind === 'title' && question && !p.date) {
+        laterNote = `（剛剛${describeDate(ask.draft.date)}${ask.draft.time ? ' ' + describeTime(ask.draft.time) : ''}要記什麼還沒說喔，想記的話再告訴我。）`;
+        ask = null;
+      } else if (fresh) ask = null;
       else { const r = await continueAsk(text, p); if (r) return r; }
+    }
+    // Groq 模式：行程句子先請 Groq 整理（日期、時間、簡潔的名稱），再走本機的確認流程
+    if (!isGeneralTask(p, text) && needsCloudParse(p, text)) {
+      const g = await cloudCalendar(text, p);
+      if (g) return g;
     }
     let m = null;
     if (goesToCloud(p, text)) {
@@ -308,11 +486,14 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
         if (!LOCAL_FALLBACK.includes(p.intent)) return R(r.failed, 'sad');
       }
     }
+    if (p.intent === 'care_times') { ask = null; return saveCareTimes(p.slots); }
     if (p.intent === 'memory_add') return memoryAdd(p.memText);
     if (p.intent === 'memory_query') return memoryQuery(p.memText);
     if (p.intent === 'memory_forget') return memoryForget(p.memText);
     switch (p.intent) {
       case 'calendar_add': return addFlow(p);
+      case 'calendar_add_batch': return batchFlow(p);
+      case 'calendar_batch': return opsFlow(p);
       case 'calendar_query': return queryReply(p);
       case 'calendar_update': return changeFlow(p, 'update');
       case 'calendar_delete': return changeFlow(p, 'delete');
@@ -363,7 +544,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
   }
 
   return {
-    handle, proactiveGreeting,
+    handle, proactiveGreeting, askCareTimes,
     confirm: () => pending ? (pending.op === 'memdel' ? commitForget() : commitPending()) : Promise.resolve(R('現在沒有需要確認的事情喔。')),
     set familiarity(v) { familiarity = Math.max(0, Math.min(3, v | 0)); }, get familiarity() { return familiarity; },
     set quietHours(v) { quiet = { ...quiet, ...v }; },

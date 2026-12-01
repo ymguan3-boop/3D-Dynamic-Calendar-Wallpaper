@@ -72,7 +72,7 @@
   </div>
   <div class="tools">
     <button class="chip" id="muteBtn" title="不播放語音，只顯示文字">靜音</button>
-    <button class="chip" id="dndBtn" title="不主動打招呼">勿擾</button>
+    <button class="chip" id="dndBtn" title="暫停主動問候（行程提醒照常）">勿擾</button>
     <button class="chip" id="clearBtn" title="清除這個視窗裡的對話（不會保存）">清除畫面</button>
   </div>
   <div class="voice-note" id="voiceNote">正在檢查本機語音…</div>
@@ -90,7 +90,7 @@
   <div id="live"></div>
   <form id="form" autocomplete="off">
     <button type="button" class="btn" id="mic" title="按住說話（最長 30 秒），放開送出；按 Esc 取消">🎙 按住說話</button>
-    <input id="text" maxlength="200" placeholder="跟小公主說話，例如：明天有什麼行程？">
+    <input id="text" maxlength="1000" placeholder="跟小公主說話，例如：明天有什麼行程？">
     <button class="btn red" id="send">送出</button>
   </form>
   <div class="credit">創作人 官毅明</div>
@@ -123,6 +123,12 @@ async function call(path, body) {
 
 let status = { mode: 'official', settings: {} };
 let lastMode = 'official';
+// 勿擾以本機服務為準（管理視窗、對話視窗、語音指令都改同一個設定）
+function syncDnd() {
+  const d = status?.settings?.dnd;
+  if (typeof d !== 'boolean' || typeof ai === 'undefined') return;
+  ai.dnd = d; document.getElementById('dndBtn')?.classList.toggle('on', d);
+}
 async function refreshStatus() {
   try { status = await call('/ai/status'); } catch { status = { mode: 'official', settings: {} }; }
   if (status.mode !== 'personal' && lastMode === 'personal') {
@@ -131,6 +137,7 @@ async function refreshStatus() {
     if (voice && !voice.localService) stopSpeech();
   }
   lastMode = status.mode;
+  syncDnd();
   const b = $('modeBadge');
   b.textContent = status.mode === 'personal' ? 'Groq AI' : '本機模式・離線';
   b.classList.toggle('warn', status.mode === 'personal');
@@ -146,6 +153,10 @@ const ai = createPrincessAI({
     calendar: () => call('/ai/calendar'),
     state: () => call('/ai/state'),
     propose: b => call('/ai/calendar/propose', b),
+    // Groq 模式：把你說的那一句整理成日期、時間、行程名稱（只送這句話，寫入前仍要你確認）
+    cloudParse: text => call('/ai/cloud/parse', { text }),
+    // 「自訂」主動問候：使用者喜歡被關心的時段（存在本機服務，桌布照這個時間問候）
+    careSlots: slots => call('/ai/settings', { careEvery: -1, careSlots: slots, careAsk: false }),
     async commit(b) {
       const before = await call('/ai/calendar');
       const r = await call('/ai/calendar/commit', b);
@@ -160,7 +171,7 @@ const ai = createPrincessAI({
     },
     async mode() {
       const st = await refreshStatus();
-      return { mode: st.mode, cloud: st.mode === 'personal' && st.cloudAllowed && st.cloudConfigured, cloudAllowed: !!st.cloudAllowed };
+      return { mode: st.mode, cloud: st.mode === 'personal' && st.cloudAllowed && st.cloudConfigured, cloudAllowed: !!st.cloudAllowed, cloudCalendar: st.settings?.cloudCalendar !== false };
     },
     memory: (op, body) => op === 'stats' ? call('/ai/memory/stats') : call('/ai/memory/' + op, body || {}),
     async cloud(text, opts) { return (await call('/ai/cloud', { text, search: !!opts?.search, history: opts?.history || [] })).reply; }
@@ -233,7 +244,9 @@ function scheduleTtsFree() { clearTimeout(workerIdle); workerIdle = setTimeout((
 
 async function speakCute(r, seq) {
   const me = playing = { stopped: false, source: null };
-  const parts = splitSentences(r.reply);
+  // 長回答（寫信、翻譯、整理資料）文字完整顯示，語音只唸開頭約 200 字
+  const parts = []; let said = 0;
+  for (const s of splitSentences(r.reply)) { if (said && said + s.length > 200) { parts.push('其他的我寫在對話視窗裡囉。'); break; } parts.push(s); said += s.length; }
   try {
     audioCtx ||= new AudioContext();
     await audioCtx.resume();
@@ -355,8 +368,14 @@ $('muteBtn').onclick = () => { ai.muted = !ai.muted; $('muteBtn').classList.togg
 $('dndBtn').onclick = () => { ai.dnd = !ai.dnd; $('dndBtn').classList.toggle('on', ai.dnd); saveFlags(); };
 $('clearBtn').onclick = () => { stopSpeech(); log.replaceChildren(); ai.cancel(); ai.forgetChat(); activeCard = null; };
 // 靜音、勿擾與問候時間只是本機偏好，不含對話內容
-function saveFlags() { try { localStorage.setItem('princess-chat-flags', JSON.stringify({ muted: ai.muted, dnd: ai.dnd })); } catch {} }
-try { const f = JSON.parse(localStorage.getItem('princess-chat-flags') || '{}'); ai.muted = !!f.muted; ai.dnd = !!f.dnd; } catch {}
+// 勿擾同時存到本機服務：桌布的定時關心與行程提醒也要知道
+function saveFlags() {
+  try { localStorage.setItem('princess-chat-flags', JSON.stringify({ muted: ai.muted })); } catch {}
+  if (status?.settings) status.settings.dnd = ai.dnd;
+  call('/ai/settings', { dnd: ai.dnd }).catch(() => {});
+}
+try { const f = JSON.parse(localStorage.getItem('princess-chat-flags') || '{}'); ai.muted = !!f.muted; } catch {}
+syncDnd();
 $('muteBtn').classList.toggle('on', ai.muted); $('dndBtn').classList.toggle('on', ai.dnd);
 
 /* ---------- 語音辨識 ---------- */
@@ -549,6 +568,7 @@ let greetOk = true;
 try {
   const g = JSON.parse(localStorage.getItem('princess-chat-greet') || '[]').filter(t => Date.now() - t < 3600e3);
   const cool = Math.max(15, status.settings?.greetCooldown ?? 15) * 60e3, per = status.settings?.greetPerHour ?? 2;
+  syncDnd();
   greetOk = !ai.dnd && g.length < per && !(g.length && Date.now() - g[g.length - 1] < cool);
   if (greetOk) localStorage.setItem('princess-chat-greet', JSON.stringify([...g, Date.now()]));
 } catch {}
@@ -557,7 +577,11 @@ let touched = false;
 async function touchFamiliarity() { if (touched) return; touched = true; try { ai.familiarity = (await call('/ai/memory/touch', {})).level || 0; } catch {} }
 try { ai.familiarity = (await call('/ai/memory/stats')).familiarity?.level || 0; } catch {}
 ai.quietHours = { on: status.settings?.quietHours !== false };
-const hello = greetOk ? ai.proactiveGreeting(0, 99) : null;
+if (typeof status.settings?.dnd === 'boolean') { ai.dnd = status.settings.dnd; $('dndBtn').classList.toggle('on', ai.dnd); }
+// 剛在管理視窗選了「自訂」：先問他喜歡什麼時候被關心
+const askTimes = status.settings?.careEvery === -1 && status.settings?.careAsk === true;
+const hello = askTimes ? ai.askCareTimes() : greetOk ? ai.proactiveGreeting(0, 99) : null;
+if (askTimes) call('/ai/settings', { careAsk: false }).catch(() => {});
 if (hello) add('her', hello.reply);
 else add('her', '我在這裡喔，想聊什麼呢？');
 $('text').focus();

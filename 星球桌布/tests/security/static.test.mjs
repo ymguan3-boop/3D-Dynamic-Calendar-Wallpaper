@@ -10,7 +10,10 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 const OWN = ['index.html', 'control.html', 'princess-chat.html', 'open-control.html', 'princess-rig.js', 'calendar-export.js',
   'ai/princess-ai.js', 'ai/local-intent.js', 'ai/lib/tts-worker.js', 'ai/lib/tts-frontend.js', 'installer/PlanetAi.cs', 'installer/PlanetMemory.cs', 'installer/lpw.ps1'];
 // 程式真正會連線的端點；說明文字裡的連結（申請金鑰頁）另列
-const ALLOWED_CALL = [/^https:\/\/api\.groq\.com\/openai\/v1\/(chat\/completions|audio\/transcriptions|models)$/, /^http:\/\/127\.0\.0\.1:47826\/?$/];
+const ALLOWED_CALL = [/^https:\/\/api\.groq\.com\/openai\/v1\/(chat\/completions|audio\/transcriptions|models)$/, /^http:\/\/127\.0\.0\.1:47826\/?$/,
+  // Google 行事曆同步（使用者自己的 OAuth 用戶端；只有主要行事曆的活動）
+  /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth$/, /^https:\/\/oauth2\.googleapis\.com\/(token|revoke)$/,
+  /^https:\/\/www\.googleapis\.com\/calendar\/v3\/calendars\/primary\/events$/, /^https:\/\/www\.googleapis\.com\/auth\/calendar\.events$/];
 const ALLOWED_LINK = [/^https:\/\/console\.groq\.com\/keys$/, /^http:\/\/www\.w3\.org\//,
   /^http:\/\/schemas\.openxmlformats\.org\//,          // Excel 匯出的 XML 命名空間字串，不會連線
   /^http:\/\/127\.0\.0\.1:$/];                        // lpw.ps1 的本機服務位址（後面接 $Port）

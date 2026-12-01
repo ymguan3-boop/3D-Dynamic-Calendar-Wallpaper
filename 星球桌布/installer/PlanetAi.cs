@@ -47,7 +47,9 @@ public static class PlanetAi {
     LoadSettings();
     MigrateData();
     PlanetMemory.Log = Log;
+    PlanetMemory.KeepDays = Int("memKeepDays");
     try { PlanetMemory.Init(dir); } catch { Log("memory.init_error"); }
+    if (Enabled) StartGoogleTimer();
     Log("service.start lock=" + (LockOfficial ? 1 : 0) + " device=" + (AllowDevice ? 1 : 0) + " cloud=" + (AllowCloud ? 1 : 0) + " cloudUrl=" + (HasKey ? 1 : 0));
   }
 
@@ -91,7 +93,7 @@ public static class PlanetAi {
     // A top-level navigation to one of our own pages (for example from the open-control.html start page) is allowed;
     // other sites still cannot read anything because no response carries Access-Control-Allow-Origin.
     bool pageNav = method == "GET" && origin == null && Header(headers, "Sec-Fetch-Mode") == "navigate" &&
-      (path == "/index.html" || path == "/control.html" || path == "/princess-chat.html");
+      (path == "/index.html" || path == "/control.html" || path == "/princess-chat.html" || path == "/oauth/google");
     if (site != null && site != "same-origin" && site != "none" && !pageNav) return "site";
     if (method != "GET" && method != "POST") return "method";
     bool needsSession = path == "/data" || path.StartsWith("/manager-", StringComparison.Ordinal) ||
@@ -194,13 +196,14 @@ public static class PlanetAi {
     try { if (File.Exists(SettingsFile)) settings = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(SettingsFile, Encoding.UTF8)) ?? new Dictionary<string, object>(); }
     catch { settings = new Dictionary<string, object>(); }
     Default("mode", "official"); Default("hotkey", "Ctrl+Alt+P"); Default("subtitles", true); Default("maskTitles", false);
-    Default("greetCooldown", 15); Default("greetPerHour", 2); Default("cloudConsent", false); Default("voice", ""); Default("cloudStt", false); Default("city", ""); Default("memEnabled", true); Default("memAuto", false); Default("quietHours", true); Default("persona", "lively"); Default("callMe", "");
+    Default("greetCooldown", 15); Default("greetPerHour", 2); Default("cloudConsent", false); Default("voice", ""); Default("cloudStt", false); Default("city", ""); Default("memEnabled", true); Default("memAuto", false); Default("quietHours", true); Default("persona", "lively"); Default("callMe", ""); Default("memKeepDays", 0); Default("careEvery", 60); Default("remindBefore", 10); Default("dnd", false); Default("careAsk", false); Default("cloudCalendar", true); Default("gcalOn", false); Default("gcalDir", "both");
     if (!settings.ContainsKey("install")) settings["install"] = NewToken().Substring(0, 24);
     EnforcePolicy(); SaveSettings();
     Hotkey.Desired = Str("hotkey");
   }
   static void Default(string k, object v) { if (!settings.ContainsKey(k)) settings[k] = v; }
   static string Str(string k) { object v; return settings.TryGetValue(k, out v) && v != null ? v.ToString() : ""; }
+  static int Int(string k) { object v; return settings.TryGetValue(k, out v) && v is int ? (int)v : 0; }
   static bool Bool(string k) { object v; return settings.TryGetValue(k, out v) && v is bool && (bool)v; }
   static void SaveSettings() { try { File.WriteAllText(SettingsFile, json.Serialize(settings), new UTF8Encoding(false)); } catch { } }
   static void EnforcePolicy() {
@@ -223,8 +226,9 @@ public static class PlanetAi {
   static readonly Dictionary<string, Proposal> proposals = new Dictionary<string, Proposal>();
   static readonly Dictionary<string, DateTime> committed = new Dictionary<string, DateTime>();
   static readonly string[] Emotions = { "idle", "blink", "happy", "talk", "shy", "star", "sad", "wow" };
-  static readonly string[] PostRoutes = { "/ai/calendar/propose", "/ai/calendar/commit", "/ai/speech", "/ai/open-chat", "/ai/groq-key", "/ai/voice", "/ai/mode", "/ai/settings", "/ai/log/clear", "/ai/cloud", "/ai/transcribe",
-    "/ai/memory/list", "/ai/memory/add", "/ai/memory/update", "/ai/memory/delete", "/ai/memory/recall", "/ai/memory/compact", "/ai/memory/export", "/ai/memory/touch", "/ai/host/stop", "/ai/host/uninstall" };
+  static readonly string[] PostRoutes = { "/ai/calendar/propose", "/ai/calendar/commit", "/ai/speech", "/ai/open-chat", "/ai/groq-key", "/ai/voice", "/ai/mode", "/ai/settings", "/ai/log/clear", "/ai/cloud", "/ai/cloud/parse", "/ai/transcribe",
+    "/ai/memory/list", "/ai/memory/add", "/ai/memory/update", "/ai/memory/delete", "/ai/memory/recall", "/ai/memory/compact", "/ai/memory/export", "/ai/memory/touch", "/ai/host/stop", "/ai/host/uninstall",
+    "/ai/google/status", "/ai/google/client", "/ai/google/connect", "/ai/google/sync", "/ai/google/disconnect" };
   static readonly string[] Gestures ={ "", "wave", "pet", "reach", "water", "stars", "thumb", "cheer", "sit" };
 
   static Dictionary<string, object> Calendar(out int rev) {
@@ -256,10 +260,55 @@ public static class PlanetAi {
   static AiResponse Propose(Dictionary<string, object> req) {
     string requestId = S(req, "requestId"), op = S(req, "op");
     if (requestId == null || !Regex.IsMatch(requestId, "^[A-Za-z0-9_-]{8,64}$")) return AiResponse.Json(400, Err(400, "bad_request_id"));
-    if (op != "add" && op != "update" && op != "delete") return AiResponse.Json(400, Err(400, "bad_op"));
+    if (op != "add" && op != "update" && op != "delete" && op != "batch") return AiResponse.Json(400, Err(400, "bad_op"));
+    int rev; Dictionary<string, object> cal;
+    // batch: cancel and register several events in one sentence, one confirmation, written together
+    object opsRaw; if (op == "batch") {
+      if (!req.TryGetValue("ops", out opsRaw) || !(opsRaw is ArrayList) || ((ArrayList)opsRaw).Count < 1 || ((ArrayList)opsRaw).Count > 31) return AiResponse.Json(400, Err(400, "bad_ops"));
+      cal = Calendar(out rev);
+      var known = new Dictionary<string, Dictionary<string, object>>();
+      foreach (var e in (ArrayList)cal["events"]) { var d = e as Dictionary<string, object>; if (d != null && S(d, "id") != null) known[S(d, "id")] = d; }
+      var cleanOps = new ArrayList(); var ids = new List<string>();
+      foreach (var o in (ArrayList)opsRaw) {
+        var od = o as Dictionary<string, object>; object evRaw;
+        if (od == null || !od.TryGetValue("event", out evRaw) || !(evRaw is Dictionary<string, object>)) return AiResponse.Json(400, Err(400, "bad_event"));
+        var ev2 = (Dictionary<string, object>)evRaw; string sub = S(od, "op");
+        var item = new Dictionary<string, object>();
+        if (sub == "delete") {
+          string did = S(ev2, "id"); Dictionary<string, object> ex;
+          if (did == null || !known.TryGetValue(did, out ex)) return AiResponse.Json(404, Err(404, "event_not_found"));
+          var v = new Dictionary<string, object>(); v["id"] = did; v["title"] = S(ex, "title") ?? ""; v["date"] = S(ex, "date") ?? ""; v["time"] = S(ex, "time") ?? "";
+          item["op"] = "delete"; item["v"] = v; ids.Add(did);
+        } else if (sub == "update") {
+          string uid = S(ev2, "id"); Dictionary<string, object> ex;
+          if (uid == null || !known.TryGetValue(uid, out ex)) return AiResponse.Json(404, Err(404, "event_not_found"));
+          string err; var c = CleanEvent(ev2, ex, out err); if (c == null) return AiResponse.Json(400, Err(400, err));
+          c["id"] = uid; item["op"] = "update"; item["v"] = c; ids.Add(uid);
+        } else if (sub == "add") {
+          string err; var c = CleanEvent(ev2, null, out err); if (c == null) return AiResponse.Json(400, Err(400, err));
+          c["id"] = "ai" + DateTime.UtcNow.Ticks.ToString("x") + NewToken().Substring(0, 6);
+          item["op"] = "add"; item["v"] = c; ids.Add((string)c["id"]);
+        } else return AiResponse.Json(400, Err(400, "bad_op"));
+        cleanOps.Add(item);
+      }
+      return StoreProposal(new Proposal { RequestId = requestId, Op = "batch", EventJson = json.Serialize(cleanOps), Id = string.Join(",", ids), Rev = rev, Expires = DateTime.UtcNow.AddMinutes(2) }, "batch" + cleanOps.Count);
+    }
+    // batch add: several events, one confirmation, written together
+    object many; if (op == "add" && req.TryGetValue("events", out many) && many is ArrayList) {
+      var list = (ArrayList)many;
+      if (list.Count < 1 || list.Count > 31) return AiResponse.Json(400, Err(400, "bad_events"));
+      cal = Calendar(out rev);
+      var cleanList = new ArrayList(); var ids = new List<string>();
+      foreach (var o in list) {
+        var e = o as Dictionary<string, object>; if (e == null) return AiResponse.Json(400, Err(400, "bad_event"));
+        string err; var c = CleanEvent(e, null, out err); if (c == null) return AiResponse.Json(400, Err(400, err));
+        c["id"] = "ai" + DateTime.UtcNow.Ticks.ToString("x") + NewToken().Substring(0, 6); cleanList.Add(c); ids.Add((string)c["id"]);
+      }
+      return StoreProposal(new Proposal { RequestId = requestId, Op = "add", EventJson = json.Serialize(cleanList), Id = string.Join(",", ids), Rev = rev, Expires = DateTime.UtcNow.AddMinutes(2) }, "add" + list.Count);
+    }
     object evo; if (!req.TryGetValue("event", out evo) || !(evo is Dictionary<string, object>)) return AiResponse.Json(400, Err(400, "bad_event"));
     var ev = (Dictionary<string, object>)evo;
-    int rev; var cal = Calendar(out rev);
+    cal = Calendar(out rev);
     var events = (ArrayList)cal["events"];
     string id = S(ev, "id");
     Dictionary<string, object> existing = null;
@@ -271,15 +320,23 @@ public static class PlanetAi {
     var clean = new Dictionary<string, object>();
     if (op == "delete") { clean["id"] = id; clean["title"] = S(existing, "title") ?? ""; clean["date"] = S(existing, "date") ?? ""; clean["time"] = S(existing, "time") ?? ""; }
     else {
-      string title = (S(ev, "title") ?? "").Trim(), date = S(ev, "date"), time = S(ev, "time") ?? "", color = S(ev, "color");
-      if (title.Length < 1 || title.Length > 40 || Regex.IsMatch(title, "[\\u0000-\\u001f\\u007f<>]")) return AiResponse.Json(400, Err(400, "bad_title"));
-      if (!ValidDate(date)) return AiResponse.Json(400, Err(400, "bad_date"));
-      if (time != "" && !Regex.IsMatch(time, "^([01]\\d|2[0-3]):[0-5]\\d$")) return AiResponse.Json(400, Err(400, "bad_time"));
-      if (color == null || !Regex.IsMatch(color, "^#[0-9A-Fa-f]{6}$")) color = existing != null && S(existing, "color") != null ? S(existing, "color") : "#a8432f";
+      string err; clean = CleanEvent(ev, existing, out err); if (clean == null) return AiResponse.Json(400, Err(400, err));
       clean["id"] = op == "add" ? "ai" + DateTime.UtcNow.Ticks.ToString("x") + NewToken().Substring(0, 4) : id;
-      clean["date"] = date; clean["time"] = time; clean["title"] = title; clean["color"] = color;
     }
-    var p = new Proposal { RequestId = requestId, Op = op, EventJson = json.Serialize(clean), Id = (string)clean["id"], Rev = rev, Expires = DateTime.UtcNow.AddMinutes(2) };
+    return StoreProposal(new Proposal { RequestId = requestId, Op = op, EventJson = json.Serialize(clean), Id = (string)clean["id"], Rev = rev, Expires = DateTime.UtcNow.AddMinutes(2) }, op);
+  }
+  static Dictionary<string, object> CleanEvent(Dictionary<string, object> ev, Dictionary<string, object> existing, out string err) {
+    err = null;
+    string title = (S(ev, "title") ?? "").Trim(), date = S(ev, "date"), time = S(ev, "time") ?? "", color = S(ev, "color");
+    if (title.Length < 1 || title.Length > 40 || Regex.IsMatch(title, "[\\u0000-\\u001f\\u007f<>]")) { err = "bad_title"; return null; }
+    if (!ValidDate(date)) { err = "bad_date"; return null; }
+    if (time != "" && !Regex.IsMatch(time, "^([01]\\d|2[0-3]):[0-5]\\d$")) { err = "bad_time"; return null; }
+    if (color == null || !Regex.IsMatch(color, "^#[0-9A-Fa-f]{6}$")) color = existing != null && S(existing, "color") != null ? S(existing, "color") : "#a8432f";
+    var clean = new Dictionary<string, object>();
+    clean["date"] = date; clean["time"] = time; clean["title"] = title; clean["color"] = color;
+    return clean;
+  }
+  static AiResponse StoreProposal(Proposal p, string op) {
     string token = NewToken();
     lock (sync) {
       var stale = new List<string>(); foreach (var kv in proposals) if (kv.Value.Expires < DateTime.UtcNow) stale.Add(kv.Key);
@@ -288,7 +345,7 @@ public static class PlanetAi {
       proposals[token] = p;
     }
     Log("calendar.propose " + op);
-    return AiResponse.Json(200, "{\"confirmToken\":\"" + token + "\",\"expiresIn\":120,\"rev\":" + rev + ",\"event\":" + p.EventJson + "}");
+    return AiResponse.Json(200, "{\"confirmToken\":\"" + token + "\",\"expiresIn\":120,\"rev\":" + p.Rev + ",\"" + (p.EventJson.StartsWith("[") ? "events" : "event") + "\":" + p.EventJson + "}");
   }
 
   static AiResponse Commit(Dictionary<string, object> req) {
@@ -304,7 +361,8 @@ public static class PlanetAi {
     if (!LPW.WallpaperAlive()) { Log("calendar.commit offline"); return AiResponse.Json(503, Err(503, "wallpaper_offline")); }
     int rev; Calendar(out rev);
     if (rev != p.Rev) { Log("calendar.commit conflict"); return AiResponse.Json(409, Err(409, "calendar_changed")); }
-    string command = p.Op == "add" ? "{\"a\":\"cal-add\",\"v\":" + p.EventJson + ",\"rev\":" + p.Rev + ",\"ai\":true}"
+    string command = p.Op == "batch" ? "{\"a\":\"cal-batch\",\"v\":" + p.EventJson + ",\"rev\":" + p.Rev + ",\"ai\":true}"
+      : p.Op == "add" ? "{\"a\":\"cal-add\",\"v\":" + p.EventJson + ",\"rev\":" + p.Rev + ",\"ai\":true}"
       : p.Op == "update" ? "{\"a\":\"cal-update\",\"v\":" + p.EventJson + ",\"rev\":" + p.Rev + ",\"ai\":true}"
       : "{\"a\":\"cal-remove\",\"v\":\"" + p.Id + "\",\"rev\":" + p.Rev + ",\"ai\":true}";
     if (LPW.EnqueueWallpaperCommand(command) <= 0) { Log("calendar.commit queue_full"); return AiResponse.Json(503, Err(503, "queue_unavailable")); }
@@ -357,7 +415,10 @@ public static class PlanetAi {
     if (Array.IndexOf(PostRoutes, path) < 0 && path != "/ai/feed") return AiResponse.Json(404, Err(404, "not_found"));
     if (method != "POST" && path != "/ai/feed") return AiResponse.Json(405, Err(405, "method"));
     if (path == "/ai/feed") {
-      lock (sync) return AiResponse.Json(200, "{\"onPhone\":" + (((DateTime.UtcNow - lastChatPoll).TotalSeconds < 4 || (DateTime.UtcNow - lastChatRequest).TotalSeconds < 5) ? "true" : "false") + ",\"speech\":" + speech + ",\"subtitles\":" + (Bool("subtitles") ? "true" : "false") + ",\"maskTitles\":" + (Bool("maskTitles") ? "true" : "false") + "}");
+      lock (sync) return AiResponse.Json(200, "{\"onPhone\":" + (((DateTime.UtcNow - lastChatPoll).TotalSeconds < 4 || (DateTime.UtcNow - lastChatRequest).TotalSeconds < 5) ? "true" : "false") + ",\"speech\":" + speech + ",\"subtitles\":" + (Bool("subtitles") ? "true" : "false") + ",\"maskTitles\":" + (Bool("maskTitles") ? "true" : "false") +
+        ",\"care\":{\"every\":" + Int("careEvery") + ",\"slots\":" + json.Serialize(settings.ContainsKey("careSlots") ? settings["careSlots"] : new ArrayList()) +
+        ",\"chatHours\":" + json.Serialize(settings.ContainsKey("chatHours") ? settings["chatHours"] : new ArrayList()) + ",\"before\":" + Int("remindBefore") + ",\"dnd\":" + (Bool("dnd") ? "true" : "false") +
+        ",\"remindInDnd\":true,\"quiet\":" + (Bool("quietHours") ? "true" : "false") + ",\"callMe\":" + json.Serialize(Str("callMe") ?? "") + "}}");
     }
     var body = Parse(readBody(path == "/ai/transcribe" ? 1500000 : 16384));
     if (body == null) return AiResponse.Json(400, Err(400, "bad_json"));
@@ -414,24 +475,38 @@ public static class PlanetAi {
       return AiResponse.Json(200, "{\"ok\":true,\"mode\":\"" + mode + "\"}");
     }
     if (path == "/ai/settings") {
+      bool keepChanged = false; AiResponse settingsReply;
       lock (sync) {
         string hk = S(body, "hotkey");
         if (hk != null) { if (!Hotkey.Valid(hk)) return AiResponse.Json(400, Err(400, "bad_hotkey")); settings["hotkey"] = hk; Hotkey.Desired = hk; }
-        foreach (var k in new[] { "subtitles", "maskTitles", "memEnabled", "memAuto", "quietHours" }) { object v; if (body.TryGetValue(k, out v) && v is bool) settings[k] = v; }
+        foreach (var k in new[] { "subtitles", "maskTitles", "memEnabled", "memAuto", "quietHours", "dnd", "cloudCalendar" }) { object v; if (body.TryGetValue(k, out v) && v is bool) settings[k] = v; }
         object stt; if (body.TryGetValue("cloudStt", out stt) && stt is bool) {
           // sending recordings to the cloud needs its own explicit consent
           object agree; if ((bool)stt && !(body.TryGetValue("consent", out agree) && agree is bool && (bool)agree)) return AiResponse.Json(400, Err(400, "consent_required"));
           if ((bool)stt && (LockOfficial || !AllowCloud)) return AiResponse.Json(403, Err(403, "locked_by_policy"));
           settings["cloudStt"] = stt;
         }
+        string gdir = S(body, "gcalDir"); if (gdir == "both" || gdir == "import") settings["gcalDir"] = gdir;
+        object gon; if (body.TryGetValue("gcalOn", out gon) && gon is bool) { if ((bool)gon && !GoogleAllowed) return AiResponse.Json(403, Err(403, "locked_by_policy")); settings["gcalOn"] = gon; }
         string persona = S(body, "persona"); if (persona != null && Array.IndexOf(new[] { "lively", "gentle", "shy", "smart" }, persona) >= 0) settings["persona"] = persona;
         string callMe = S(body, "callMe"); if (callMe != null) { callMe = callMe.Trim(); if (callMe.Length > 10 || Regex.IsMatch(callMe, "[^\\p{L}\\p{N} ]")) return AiResponse.Json(400, Err(400, "bad_name")); settings["callMe"] = callMe; }
         string city = S(body, "city"); if (city != null) { city = city.Trim(); if (city.Length > 20 || Regex.IsMatch(city, "[^\\p{L}\\p{N} ]")) return AiResponse.Json(400, Err(400, "bad_city")); settings["city"] = city; }
+        object nv;
+        if (body.TryGetValue("memKeepDays", out nv)) { if (!(nv is int) || (int)nv < 0 || (int)nv > 3650) return AiResponse.Json(400, Err(400, "bad_keep_days")); settings["memKeepDays"] = nv; PlanetMemory.KeepDays = (int)nv; keepChanged = true; }
+        if (body.TryGetValue("careEvery", out nv)) { if (!(nv is int) || !((int)nv == 0 || (int)nv == -1 || (int)nv >= 15 && (int)nv <= 240)) return AiResponse.Json(400, Err(400, "bad_care_every")); settings["careEvery"] = nv; }
+        if (body.TryGetValue("careAsk", out nv) && nv is bool) settings["careAsk"] = nv;
+        if (body.TryGetValue("careSlots", out nv)) { var slots = CleanSlots(nv); if (slots == null) return AiResponse.Json(400, Err(400, "bad_care_slots")); settings["careSlots"] = slots; }
+        if (body.TryGetValue("remindBefore", out nv)) { if (!(nv is int) || (int)nv < 0 || (int)nv > 1440) return AiResponse.Json(400, Err(400, "bad_remind_before")); settings["remindBefore"] = nv; }
         foreach (var k in new[] { "greetCooldown", "greetPerHour" }) { object v; if (body.TryGetValue(k, out v) && v is int && (int)v >= (k == "greetCooldown" ? 15 : 0) && (int)v <= (k == "greetCooldown" ? 240 : 2)) settings[k] = v; }
         string voice = S(body, "voice"); if (voice != null && voice.Length <= 120 && !Regex.IsMatch(voice, "[\\u0000-\\u001f<>]")) settings["voice"] = voice;
         SaveSettings();
-        return AiResponse.Json(200, "{\"ok\":true,\"settings\":" + json.Serialize(PublicSettings()) + "}");
+        settingsReply = null;
       }
+      // a shorter retention applies right away (outside the settings lock; counts only)
+      string removed = "";
+      if (keepChanged) { try { var rep = PlanetMemory.Maintain(false); removed = ",\"memRemoved\":" + rep["aged"]; } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+      lock (sync) settingsReply = AiResponse.Json(200, "{\"ok\":true" + removed + ",\"settings\":" + json.Serialize(PublicSettings()) + "}");
+      return settingsReply;
     }
     if (path == "/ai/log/clear") { ClearLogs(wallpaperLog); return AiResponse.Json(200, "{\"ok\":true}"); }
     if (path.StartsWith("/ai/memory/", StringComparison.Ordinal)) {
@@ -439,13 +514,27 @@ public static class PlanetAi {
       catch (IOException) { return AiResponse.Json(503, Err(503, "write_failed")); }   // last valid file kept
       catch (UnauthorizedAccessException) { return AiResponse.Json(503, Err(503, "write_failed")); }
     }
+    if (path.StartsWith("/ai/google/", StringComparison.Ordinal)) return GoogleRoute(path, body);
     if (path == "/ai/cloud") return Cloud(body);
+    if (path == "/ai/cloud/parse") return CloudParse(body);
     if (path == "/ai/transcribe") return Transcribe(body);
     return AiResponse.Json(404, Err(404, "not_found"));
   }
+  // 喜歡被關心的時段：最多 6 段，HH:MM，開始早於結束，每段 1–6 次
+  static ArrayList CleanSlots(object raw) {
+    var list = raw as ArrayList; if (list == null || list.Count > 6) return null;
+    var outList = new ArrayList();
+    foreach (var o in list) {
+      var d = o as Dictionary<string, object>; if (d == null) return null;
+      string from = S(d, "from"), to = S(d, "to"); object tv; int times = d.TryGetValue("times", out tv) && tv is int ? (int)tv : 1;
+      if (from == null || to == null || !Regex.IsMatch(from, "^([01]\\d|2[0-3]):[0-5]\\d$") || !Regex.IsMatch(to, "^([01]\\d|2[0-3]):[0-5]\\d$") || string.CompareOrdinal(from, to) >= 0 || times < 1 || times > 6) return null;
+      var c = new Dictionary<string, object>(); c["from"] = from; c["to"] = to; c["times"] = times; outList.Add(c);
+    }
+    return outList;
+  }
   static Dictionary<string, object> PublicSettings() {
     var d = new Dictionary<string, object>();
-    foreach (var k in new[] { "mode", "hotkey", "subtitles", "maskTitles", "greetCooldown", "greetPerHour", "voice", "cloudStt", "city", "memEnabled", "memAuto", "quietHours", "persona", "callMe" }) { object v; if (settings.TryGetValue(k, out v)) d[k] = v; }
+    foreach (var k in new[] { "mode", "hotkey", "subtitles", "maskTitles", "greetCooldown", "greetPerHour", "voice", "cloudStt", "city", "memEnabled", "memAuto", "quietHours", "persona", "callMe", "memKeepDays", "careEvery", "remindBefore", "dnd", "careAsk", "careSlots", "cloudCalendar", "gcalOn", "gcalDir" }) { object v; if (settings.TryGetValue(k, out v)) d[k] = v; }
     return d;
   }
 
@@ -453,7 +542,15 @@ public static class PlanetAi {
   static AiResponse MemoryRoute(string path, Dictionary<string, object> body) {
     bool enabled; lock (sync) enabled = Bool("memEnabled");
     var r = new Dictionary<string, object>();
-    if (path == "/ai/memory/touch") return AiResponse.Json(200, json.Serialize(PlanetMemory.Touch()));
+    if (path == "/ai/memory/touch") {
+      lock (sync) {
+        object raw; var hours = settings.TryGetValue("chatHours", out raw) ? raw as ArrayList : null;
+        if (hours == null || hours.Count != 24) { hours = new ArrayList(); for (int i = 0; i < 24; i++) hours.Add(0); }
+        int h = DateTime.Now.Hour; hours[h] = Math.Min(999, (hours[h] is int ? (int)hours[h] : 0) + 1);
+        settings["chatHours"] = hours; SaveSettings();
+      }
+      return AiResponse.Json(200, json.Serialize(PlanetMemory.Touch()));
+    }
     if (path == "/ai/memory/list") {
       object off; int o = body.TryGetValue("offset", out off) && off is int ? (int)off : 0;
       return AiResponse.Json(200, json.Serialize(PlanetMemory.List(S(body, "q"), S(body, "cat"), Math.Max(0, o), 50)));
@@ -486,6 +583,387 @@ public static class PlanetAi {
       r["items"] = PlanetMemory.Recall(S(body, "q") ?? "", k); return AiResponse.Json(200, json.Serialize(r));
     }
     return AiResponse.Json(404, Err(404, "not_found"));
+  }
+
+  // ---------- Google Calendar sync (optional) ----------
+  // The user creates their own Google OAuth client (desktop app) and signs in once in the browser (PKCE, loopback redirect).
+  // Tokens, the client and the sync map are DPAPI-protected. Only the primary calendar, only the window today-7 .. today+90.
+  // The wallpaper stays the only writer of its calendar: Google changes reach it as one queued cal-batch command.
+  // The first sync, and any sync that would delete many events, waits for the user to confirm a preview.
+  const string GAuthUrl = "https://accounts.google.com/o/oauth2/v2/auth";
+  const string GTokenUrl = "https://oauth2.googleapis.com/token";
+  const string GRevokeUrl = "https://oauth2.googleapis.com/revoke";
+  const string GEventsUrl = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+  const string GScope = "https://www.googleapis.com/auth/calendar.events";
+  const string GColor = "#4a78c2";
+  static string GRedirect { get { return Origin + "/oauth/google"; } }
+  static string GClientFile { get { return Path.Combine(root, "gcal-client.dat"); } }
+  static string GTokenFile { get { return Path.Combine(root, "gcal-token.dat"); } }
+  static string GSyncFile { get { return Path.Combine(root, "gcal-sync.dat"); } }
+  static readonly object gLock = new object();
+  static string gState, gVerifier; static DateTime gStateUntil;
+  static int gBusy; static DateTime gLastRun = DateTime.MinValue; static int gLastRev = -1;
+  static string gResult = "", gError = ""; static Dictionary<string, object> gPreview;
+  static System.Threading.Timer gTimer;
+  static bool GoogleAllowed { get { return AllowCloud && !LockOfficial; } }
+
+  static Dictionary<string, object> GRead(string file) {
+    try { if (!File.Exists(file)) return null; return Parse(ReadProtected(file)); } catch { return null; }
+  }
+  static void GWrite(string file, Dictionary<string, object> d) { WriteProtected(file, json.Serialize(d)); }
+
+  public static void StartGoogleTimer() {
+    if (gTimer != null) return;
+    gTimer = new System.Threading.Timer(_ => GoogleTick(), null, 30000, 30000);
+  }
+  static void GoogleTick() {
+    try {
+      bool on; lock (sync) on = Bool("gcalOn");
+      if (!on || !GoogleAllowed || !File.Exists(GTokenFile) || !LPW.WallpaperAlive()) return;
+      var st = GRead(GSyncFile); object c;
+      if (st == null || !st.TryGetValue("confirmed", out c) || !(c is bool) || !(bool)c || gPreview != null) return;
+      int rev; Calendar(out rev);
+      // local edits are pushed within about half a minute; Google changes are fetched every ten minutes
+      if (rev != gLastRev || DateTime.UtcNow - gLastRun > TimeSpan.FromMinutes(10)) GoogleSync(false);
+    } catch { Log("gcal.tick_error"); }
+  }
+
+  static AiResponse GoogleRoute(string path, Dictionary<string, object> body) {
+    if (path == "/ai/google/status") return AiResponse.Json(200, GoogleStatus());
+    if (!GoogleAllowed) return AiResponse.Json(403, Err(403, "locked_by_policy"));
+    if (path == "/ai/google/client") {
+      string id = (S(body, "id") ?? "").Trim(), secret = (S(body, "secret") ?? "").Trim();
+      if (!Regex.IsMatch(id, "^[0-9]{6,20}-[a-z0-9]{10,64}\\.apps\\.googleusercontent\\.com$")) return AiResponse.Json(400, Err(400, "bad_client_id"));
+      if (!Regex.IsMatch(secret, "^[A-Za-z0-9_-]{10,80}$")) return AiResponse.Json(400, Err(400, "bad_client_secret"));
+      var d = new Dictionary<string, object>(); d["id"] = id; d["secret"] = secret;
+      lock (gLock) { GWrite(GClientFile, d); try { File.Delete(GTokenFile); File.Delete(GSyncFile); } catch { } gPreview = null; }
+      Log("gcal.client_saved");
+      return AiResponse.Json(200, GoogleStatus());
+    }
+    if (path == "/ai/google/connect") {
+      var client = GRead(GClientFile); if (client == null) return AiResponse.Json(400, Err(400, "no_client"));
+      string verifier = NewToken() + NewToken(), state = NewToken();
+      string challenge;
+      using (var sha = System.Security.Cryptography.SHA256.Create())
+        challenge = Convert.ToBase64String(sha.ComputeHash(Encoding.ASCII.GetBytes(verifier))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+      lock (gLock) { gState = state; gVerifier = verifier; gStateUntil = DateTime.UtcNow.AddMinutes(10); }
+      string go = GAuthUrl + "?client_id=" + Uri.EscapeDataString(S(client, "id")) + "&redirect_uri=" + Uri.EscapeDataString(GRedirect) +
+        "&response_type=code&scope=" + Uri.EscapeDataString(GScope) + "&access_type=offline&prompt=consent&include_granted_scopes=false" +
+        "&state=" + state + "&code_challenge=" + challenge + "&code_challenge_method=S256";
+      Log("gcal.connect_started");
+      return AiResponse.Json(200, "{\"go\":" + json.Serialize(go) + "}");
+    }
+    if (path == "/ai/google/sync") {
+      object cf; bool confirm = body.TryGetValue("confirm", out cf) && cf is bool && (bool)cf;
+      object cancel; if (body.TryGetValue("cancel", out cancel) && cancel is bool && (bool)cancel) { lock (gLock) gPreview = null; lock (sync) { settings["gcalOn"] = false; SaveSettings(); } return AiResponse.Json(200, GoogleStatus()); }
+      GoogleSync(confirm);
+      return AiResponse.Json(200, GoogleStatus());
+    }
+    if (path == "/ai/google/disconnect") {
+      try {
+        var tok = GRead(GTokenFile);
+        if (tok != null && S(tok, "refresh") != null) GPostForm(GRevokeUrl, "token=" + Uri.EscapeDataString(S(tok, "refresh")));
+      } catch { }
+      lock (gLock) { try { File.Delete(GTokenFile); File.Delete(GSyncFile); } catch { } gPreview = null; gResult = ""; gError = ""; }
+      lock (sync) { settings["gcalOn"] = false; SaveSettings(); }
+      Log("gcal.disconnected");
+      return AiResponse.Json(200, GoogleStatus());
+    }
+    return AiResponse.Json(404, Err(404, "not_found"));
+  }
+
+  static string GoogleStatus() {
+    var st = GRead(GSyncFile); object c;
+    bool on, connected = File.Exists(GTokenFile); string dir; lock (sync) { on = Bool("gcalOn"); dir = Str("gcalDir"); }
+    var o = new Dictionary<string, object>();
+    o["allowed"] = GoogleAllowed; o["hasClient"] = File.Exists(GClientFile); o["connected"] = connected; o["on"] = on; o["dir"] = dir;
+    o["confirmed"] = st != null && st.TryGetValue("confirmed", out c) && c is bool && (bool)c;
+    o["busy"] = gBusy == 1; o["last"] = gLastRun == DateTime.MinValue ? "" : gLastRun.ToLocalTime().ToString("M/d HH:mm");
+    o["result"] = gResult; o["error"] = gError; o["preview"] = gPreview;
+    o["redirect"] = GRedirect;
+    return json.Serialize(o);
+  }
+
+  // Browser comes back from Google: http://127.0.0.1:47826/oauth/google?state=...&code=...
+  public static AiResponse GoogleCallback(string target) {
+    string q = target.IndexOf('?') >= 0 ? target.Substring(target.IndexOf('?') + 1) : "";
+    var args = new Dictionary<string, string>();
+    foreach (var part in q.Split('&')) { int i = part.IndexOf('='); if (i > 0) args[part.Substring(0, i)] = Uri.UnescapeDataString(part.Substring(i + 1).Replace('+', ' ')); }
+    string state, code, verifier; args.TryGetValue("state", out state); args.TryGetValue("code", out code);
+    lock (gLock) {
+      bool ok = state != null && gState != null && DateTime.UtcNow < gStateUntil && FixedEquals(state, gState);
+      verifier = ok ? gVerifier : null; if (ok) { gState = null; gVerifier = null; }
+    }
+    string msg;
+    if (!GoogleAllowed) msg = "這台電腦的設定不允許連接 Google。";
+    else if (verifier == null) msg = "這次登入已過期或不是從管理視窗開始的，請回到管理視窗再按一次「連接 Google 帳號」。";
+    else if (string.IsNullOrEmpty(code)) msg = "沒有完成授權（" + (args.ContainsKey("error") ? Regex.Replace(args["error"], "[^a-z_]", "") : "已取消") + "）。可以回到管理視窗再試一次。";
+    else {
+      var client = GRead(GClientFile);
+      var tok = client == null ? null : GPostForm(GTokenUrl, "grant_type=authorization_code&code=" + Uri.EscapeDataString(code) +
+        "&client_id=" + Uri.EscapeDataString(S(client, "id")) + "&client_secret=" + Uri.EscapeDataString(S(client, "secret")) +
+        "&redirect_uri=" + Uri.EscapeDataString(GRedirect) + "&code_verifier=" + verifier);
+      object scope;
+      if (tok == null || S(tok, "refresh_token") == null) { msg = "Google 沒有給登入憑證，請回到管理視窗再連接一次。"; Log("gcal.token_failed"); }
+      else if (!tok.TryGetValue("scope", out scope) || !(scope is string) || ((string)scope).IndexOf(GScope, StringComparison.Ordinal) < 0) {
+        msg = "授權時沒有勾選「查看及編輯行事曆中的活動」，請回到管理視窗再連接一次，並勾選這一項。"; Log("gcal.scope_missing");
+      } else {
+        var t = new Dictionary<string, object>(); t["refresh"] = S(tok, "refresh_token"); t["access"] = S(tok, "access_token");
+        object exp; t["exp"] = DateTime.UtcNow.AddSeconds(tok.TryGetValue("expires_in", out exp) && exp is int ? (int)exp - 60 : 3000).Ticks.ToString();
+        lock (gLock) { GWrite(GTokenFile, t); try { File.Delete(GSyncFile); } catch { } gError = ""; gResult = ""; }
+        Log("gcal.connected");
+        msg = "已經連接 Google 行事曆了！可以關閉這個分頁，回到管理視窗按「開始同步」。";
+      }
+    }
+    var r = new AiResponse(); r.Type = "text/html; charset=utf-8";
+    r.Body = Encoding.UTF8.GetBytes("<!doctype html><meta charset=\"utf-8\"><title>小公主 · Google 行事曆</title>" +
+      "<body style=\"font:16px/1.7 sans-serif;background:#f6f1e6;color:#3b2f25;padding:40px\"><h2>小公主 · Google 行事曆</h2><p>" +
+      System.Net.WebUtility.HtmlEncode(msg) + "</p></body>");
+    return r;
+  }
+
+  static Dictionary<string, object> GPostForm(string url, string form) {
+    var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+    System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+    req.Method = "POST"; req.ContentType = "application/x-www-form-urlencoded"; req.Timeout = 20000; req.AllowAutoRedirect = false;
+    try { return Parse(Send(req, Encoding.ASCII.GetBytes(form))) ?? new Dictionary<string, object>(); }
+    catch (System.Net.WebException e) {
+      var res = e.Response as System.Net.HttpWebResponse; if (res == null) throw;
+      try { using (var rd = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) { var d = Parse(rd.ReadToEnd()); if (d != null) d["_status"] = (int)res.StatusCode; return d; } }
+      catch { return null; }
+    }
+  }
+  sealed class GoogleFail : Exception { public string Code; public GoogleFail(string c) { Code = c; } }
+  static string GAccess() {
+    var t = GRead(GTokenFile); if (t == null) throw new GoogleFail("not_connected");
+    long exp; if (S(t, "access") != null && long.TryParse(S(t, "exp"), out exp) && DateTime.UtcNow.Ticks < exp) return S(t, "access");
+    var client = GRead(GClientFile); if (client == null) throw new GoogleFail("no_client");
+    Dictionary<string, object> tok;
+    try {
+      tok = GPostForm(GTokenUrl, "grant_type=refresh_token&refresh_token=" + Uri.EscapeDataString(S(t, "refresh")) +
+        "&client_id=" + Uri.EscapeDataString(S(client, "id")) + "&client_secret=" + Uri.EscapeDataString(S(client, "secret")));
+    } catch { throw new GoogleFail("offline"); }
+    if (tok != null && S(tok, "error") == "invalid_grant") { lock (gLock) try { File.Delete(GTokenFile); } catch { } throw new GoogleFail("reauth"); }
+    if (tok == null || S(tok, "access_token") == null) throw new GoogleFail("google_error");
+    object e2; t["access"] = S(tok, "access_token");
+    t["exp"] = DateTime.UtcNow.AddSeconds(tok.TryGetValue("expires_in", out e2) && e2 is int ? (int)e2 - 60 : 3000).Ticks.ToString();
+    lock (gLock) GWrite(GTokenFile, t);
+    return S(t, "access");
+  }
+  // returns the parsed JSON body, or null for an empty body; status 404/410 on DELETE counts as done
+  static Dictionary<string, object> GApi(string method, string url, string access, Dictionary<string, object> payload) {
+    System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+    var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+    req.Method = method; req.Headers["Authorization"] = "Bearer " + access; req.Timeout = 20000; req.AllowAutoRedirect = false;
+    try {
+      string text;
+      if (payload != null) { req.ContentType = "application/json; charset=utf-8"; text = Send(req, Encoding.UTF8.GetBytes(json.Serialize(payload))); }
+      else using (var res = (System.Net.HttpWebResponse)req.GetResponse()) using (var rd = new StreamReader(res.GetResponseStream(), Encoding.UTF8)) text = rd.ReadToEnd();
+      return string.IsNullOrWhiteSpace(text) ? null : Parse(text);
+    } catch (System.Net.WebException e) {
+      var res = e.Response as System.Net.HttpWebResponse; int status = res == null ? 0 : (int)res.StatusCode;
+      if (method == "DELETE" && (status == 404 || status == 410)) return null;
+      Log("gcal.api_fail " + method + " " + status);
+      throw new GoogleFail(status == 0 ? "offline" : status == 401 ? "reauth" : status == 403 ? "no_permission" : status == 429 ? "rate_limited" : "google_error");
+    }
+  }
+
+  // Google event -> the wallpaper's shape {id, date, time, title, u (etag), dur (minutes)}
+  static Dictionary<string, object> GToLocal(Dictionary<string, object> g) {
+    if (g == null || S(g, "status") == "cancelled" || S(g, "id") == null) return null;
+    var start = g.ContainsKey("start") ? g["start"] as Dictionary<string, object> : null;
+    var end = g.ContainsKey("end") ? g["end"] as Dictionary<string, object> : null;
+    if (start == null) return null;
+    var o = new Dictionary<string, object>(); o["id"] = S(g, "id"); o["u"] = S(g, "etag") ?? S(g, "updated") ?? "";
+    string title = Regex.Replace(S(g, "summary") ?? "", "[\\u0000-\\u001f\\u007f<>]", " ").Trim();
+    if (title.Length > 40) title = title.Substring(0, 40);
+    o["title"] = title.Length == 0 ? "（無標題）" : title;
+    DateTimeOffset a, b;
+    if (S(start, "dateTime") != null && DateTimeOffset.TryParse(S(start, "dateTime"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out a)) {
+      var la = a.ToLocalTime(); o["date"] = la.ToString("yyyy-MM-dd"); o["time"] = la.ToString("HH:mm");
+      o["dur"] = end != null && S(end, "dateTime") != null && DateTimeOffset.TryParse(S(end, "dateTime"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out b) ? (int)Math.Max(0, (b - a).TotalMinutes) : 60;
+    } else if (ValidDate(S(start, "date"))) { o["date"] = S(start, "date"); o["time"] = ""; o["dur"] = 0; }
+    else return null;
+    return o;
+  }
+  static Dictionary<string, object> GFromLocal(string date, string time, string title, int dur) {
+    var e = new Dictionary<string, object>(); e["summary"] = title;
+    var s = new Dictionary<string, object>(); var f = new Dictionary<string, object>();
+    var day = DateTime.ParseExact(date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+    if (time == "") { s["date"] = date; f["date"] = day.AddDays(1).ToString("yyyy-MM-dd"); }
+    else {
+      var at = new DateTimeOffset(day.Add(TimeSpan.Parse(time)), TimeZoneInfo.Local.GetUtcOffset(day.Add(TimeSpan.Parse(time))));
+      s["dateTime"] = at.ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture);
+      f["dateTime"] = at.AddMinutes(dur > 0 ? dur : 60).ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture);
+    }
+    e["start"] = s; e["end"] = f; return e;
+  }
+  static string GHash(Dictionary<string, object> e) { return (S(e, "date") ?? "") + "|" + (S(e, "time") ?? "") + "|" + (S(e, "title") ?? ""); }
+  static int GInt(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v is int ? (int)v : 0; }
+  static bool GBool(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v is bool && (bool)v; }
+
+  // Pure three-way merge (local, Google, last-sync map). JSON in, JSON out, so it can be tested without Google.
+  // map: { localId: { g: googleId, h: "date|time|title" at last sync, u: Google etag at last sync, d: date, s: seen locally, x: deleted locally (import only) } }
+  // Rules: a side that changed since the last sync wins; if both changed, Google wins (counted as a conflict).
+  public static string GcalPlan(string localJson, string googleJson, string mapJson, string from, string to, bool twoWay, string newIdSeed) {
+    var local = new Dictionary<string, Dictionary<string, object>>(); var order = new List<string>();
+    foreach (var o in (json.Deserialize<ArrayList>(localJson) ?? new ArrayList())) { var d = o as Dictionary<string, object>; if (d != null && S(d, "id") != null && !local.ContainsKey(S(d, "id"))) { local[S(d, "id")] = d; order.Add(S(d, "id")); } }
+    var goog = new Dictionary<string, Dictionary<string, object>>(); var gorder = new List<string>();
+    foreach (var o in (json.Deserialize<ArrayList>(googleJson) ?? new ArrayList())) { var d = o as Dictionary<string, object>; if (d != null && S(d, "id") != null && !goog.ContainsKey(S(d, "id"))) { goog[S(d, "id")] = d; gorder.Add(S(d, "id")); } }
+    var map = json.Deserialize<Dictionary<string, object>>(string.IsNullOrEmpty(mapJson) ? "{}" : mapJson) ?? new Dictionary<string, object>();
+    var newMap = new Dictionary<string, object>(); var localOps = new ArrayList(); var googleOps = new ArrayList();
+    int conflicts = 0, seq = 0;
+    var linkedG = new HashSet<string>(); var linkedL = new HashSet<string>();
+    Func<string> newId = () => "g" + newIdSeed + (seq++).ToString("x");
+    Func<string, bool> inWin = d => d != null && string.CompareOrdinal(d, from) >= 0 && string.CompareOrdinal(d, to) <= 0;
+    Action<string, string, Dictionary<string, object>> addLocalOp = (op, lid, g) => {
+      var v = new Dictionary<string, object>(); v["id"] = lid;
+      if (g != null) { v["date"] = S(g, "date"); v["time"] = S(g, "time"); v["title"] = S(g, "title"); if (op == "add") v["color"] = GColor; }
+      var item = new Dictionary<string, object>(); item["op"] = op; item["v"] = v; localOps.Add(item);
+    };
+    Func<string, string, Dictionary<string, object>, int, Dictionary<string, object>> gop = (op, lid, src, dur) => {
+      var item = new Dictionary<string, object>(); item["op"] = op; item["lid"] = lid;
+      if (src != null) { item["date"] = S(src, "date"); item["time"] = S(src, "time") ?? ""; item["title"] = S(src, "title"); }
+      item["dur"] = dur; googleOps.Add(item); return item;
+    };
+    Func<Dictionary<string, object>, string, bool, Dictionary<string, object>> entry = (g, h, seen) => {
+      var m = new Dictionary<string, object>(); m["g"] = S(g, "id"); m["h"] = h; m["u"] = S(g, "u") ?? ""; m["d"] = S(g, "date"); m["s"] = seen; return m;
+    };
+    foreach (var kv in map) {
+      var m = kv.Value as Dictionary<string, object>; string lid = kv.Key, gid = S(m, "g");
+      if (m == null || gid == null) continue;
+      Dictionary<string, object> L, G; local.TryGetValue(lid, out L); goog.TryGetValue(gid, out G);
+      bool seen = GBool(m, "s") || L != null, win = G != null || inWin(S(m, "d"));
+      if (G != null) linkedG.Add(gid);
+      if (L != null) linkedL.Add(lid);
+      if (GBool(m, "x")) { if (G != null && L == null) newMap[lid] = m; continue; }        // import-only: the user removed it from the wallpaper
+      if (L == null && G == null) {
+        if (!win && seen && twoWay) gop("delete", lid, null, 0).Add("gid", gid);         // removed locally, Google copy is outside the window
+        else if (!win) newMap[lid] = m;
+        continue;
+      }
+      if (L == null) {
+        if (!GBool(m, "s")) { addLocalOp("add", lid, G); newMap[lid] = entry(G, GHash(G), false); continue; }   // our add has not reached the wallpaper yet
+        if (!twoWay) { var t = entry(G, S(m, "h"), true); t["x"] = true; newMap[lid] = t; continue; }
+        if ((S(G, "u") ?? "") == (S(m, "u") ?? "")) { gop("delete", lid, null, 0).Add("gid", gid); continue; }
+        conflicts++; string nid = newId(); addLocalOp("add", nid, G); newMap[nid] = entry(G, GHash(G), false); continue;   // Google changed it meanwhile: keep Google's
+      }
+      if (G == null) {
+        if (!win) { var keep = new Dictionary<string, object>(m); keep["s"] = true; newMap[lid] = keep; continue; }
+        if (GHash(L) == S(m, "h") || !twoWay) { addLocalOp("delete", lid, null); continue; }
+        gop("insert", lid, L, 0); continue;                                                   // deleted on Google but edited here: upload again
+      }
+      bool lc = GHash(L) != S(m, "h"), gc = (S(G, "u") ?? "") != (S(m, "u") ?? "");
+      if (gc) {
+        if (lc && GHash(L) != GHash(G)) conflicts++;
+        if (GHash(L) != GHash(G)) addLocalOp("update", lid, G);
+        newMap[lid] = entry(G, GHash(G), true);
+      } else if (lc && twoWay) {
+        var p = gop("patch", lid, L, GInt(G, "dur")); p["gid"] = gid;
+        var t = entry(G, GHash(L), true); t["d"] = S(L, "date"); newMap[lid] = t;
+      } else { var t = new Dictionary<string, object>(m); t["s"] = true; newMap[lid] = t; }
+    }
+    // events only on Google: link to an identical local event (first sync), otherwise add to the wallpaper
+    var byHash = new Dictionary<string, Queue<string>>();
+    foreach (var lid in order) {
+      if (linkedL.Contains(lid) || map.ContainsKey(lid) || !inWin(S(local[lid], "date"))) continue;
+      string h = GHash(local[lid]); if (!byHash.ContainsKey(h)) byHash[h] = new Queue<string>(); byHash[h].Enqueue(lid);
+    }
+    foreach (var gid in gorder) {
+      if (linkedG.Contains(gid)) continue;
+      var G = goog[gid]; Queue<string> q;
+      if (byHash.TryGetValue(GHash(G), out q) && q.Count > 0) { string lid = q.Dequeue(); linkedL.Add(lid); newMap[lid] = entry(G, GHash(G), true); continue; }
+      string nid = newId(); addLocalOp("add", nid, G); newMap[nid] = entry(G, GHash(G), false);
+    }
+    // events only on the wallpaper (inside the window): upload
+    if (twoWay) foreach (var lid in order) {
+      if (linkedL.Contains(lid) || map.ContainsKey(lid) || !inWin(S(local[lid], "date"))) continue;
+      if (string.IsNullOrEmpty(S(local[lid], "title")) || !ValidDate(S(local[lid], "date"))) continue;
+      gop("insert", lid, local[lid], 0);
+    }
+    int lAdd = 0, lUpd = 0, lDel = 0, gIns = 0, gPat = 0, gDel = 0;
+    foreach (Dictionary<string, object> o in localOps) { string op = S(o, "op"); if (op == "add") lAdd++; else if (op == "update") lUpd++; else lDel++; }
+    foreach (Dictionary<string, object> o in googleOps) { string op = S(o, "op"); if (op == "insert") gIns++; else if (op == "patch") gPat++; else gDel++; }
+    var r = new Dictionary<string, object>();
+    r["localOps"] = localOps; r["googleOps"] = googleOps; r["map"] = newMap; r["conflicts"] = conflicts;
+    r["counts"] = new Dictionary<string, object> { { "toWallpaper", lAdd }, { "updWallpaper", lUpd }, { "delWallpaper", lDel }, { "toGoogle", gIns }, { "updGoogle", gPat }, { "delGoogle", gDel } };
+    int total = Math.Max(1, local.Count + goog.Count);
+    r["risky"] = lDel + gDel > 5 && (lDel + gDel) * 10 > total * 3;
+    return json.Serialize(r);
+  }
+
+  static void GoogleSync(bool confirmed) {
+    if (System.Threading.Interlocked.CompareExchange(ref gBusy, 1, 0) != 0) return;
+    try {
+      bool twoWay; lock (sync) { twoWay = Str("gcalDir") != "import"; }
+      if (!GoogleAllowed) throw new GoogleFail("locked_by_policy");
+      if (!File.Exists(GTokenFile)) throw new GoogleFail("not_connected");
+      if (!LPW.WallpaperAlive()) throw new GoogleFail("wallpaper_offline");
+      string access = GAccess();
+      string from = DateTime.Today.AddDays(-7).ToString("yyyy-MM-dd"), to = DateTime.Today.AddDays(90).ToString("yyyy-MM-dd");
+      // Google side
+      var gl = new ArrayList(); string page = null; int pages = 0;
+      do {
+        string url = GEventsUrl + "?singleEvents=true&showDeleted=false&maxResults=250" +
+          "&timeMin=" + Uri.EscapeDataString(new DateTimeOffset(DateTime.Today.AddDays(-7)).ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture)) +
+          "&timeMax=" + Uri.EscapeDataString(new DateTimeOffset(DateTime.Today.AddDays(91)).ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture)) +
+          "&fields=" + Uri.EscapeDataString("items(id,etag,status,summary,start,end),nextPageToken") + (page != null ? "&pageToken=" + Uri.EscapeDataString(page) : "");
+        var res = GApi("GET", url, access, null); object items;
+        if (res != null && res.TryGetValue("items", out items) && items is ArrayList)
+          foreach (var it in (ArrayList)items) { var e = GToLocal(it as Dictionary<string, object>); if (e != null && string.CompareOrdinal(S(e, "date"), from) >= 0 && string.CompareOrdinal(S(e, "date"), to) <= 0) gl.Add(e); }
+        page = res == null ? null : S(res, "nextPageToken");
+      } while (page != null && ++pages < 10);
+      // wallpaper side
+      int rev; var cal = Calendar(out rev);
+      var ll = new ArrayList();
+      foreach (var o in (ArrayList)cal["events"]) { var d = o as Dictionary<string, object>; if (d == null) continue; var e = new Dictionary<string, object>(); e["id"] = S(d, "id"); e["date"] = S(d, "date"); e["time"] = S(d, "time") ?? ""; e["title"] = S(d, "title"); ll.Add(e); }
+      var st = GRead(GSyncFile) ?? new Dictionary<string, object>();
+      object mapObj; string mapJson = st.TryGetValue("map", out mapObj) ? json.Serialize(mapObj) : "{}";
+      var plan = Parse(GcalPlan(json.Serialize(ll), json.Serialize(gl), mapJson, from, to, twoWay, DateTime.UtcNow.Ticks.ToString("x").Substring(6) + NewToken().Substring(0, 4)));
+      bool first = !GBool(st, "confirmed");
+      if (!confirmed && (first || GBool(plan, "risky"))) {
+        // show what would happen and wait for the user
+        var pv = new Dictionary<string, object>(); pv["counts"] = plan["counts"]; pv["first"] = first; pv["risky"] = GBool(plan, "risky");
+        var samples = new ArrayList();
+        foreach (Dictionary<string, object> o in (ArrayList)plan["localOps"]) { if (samples.Count >= 6) break; var v = o["v"] as Dictionary<string, object>; if (S(o, "op") != "delete") samples.Add("匯入桌布：" + S(v, "date") + " " + S(v, "time") + " " + S(v, "title")); }
+        foreach (Dictionary<string, object> o in (ArrayList)plan["googleOps"]) { if (samples.Count >= 12) break; if (S(o, "op") == "insert") samples.Add("上傳 Google：" + S(o, "date") + " " + S(o, "time") + " " + S(o, "title")); }
+        pv["samples"] = samples;
+        lock (gLock) gPreview = pv;
+        Log("gcal.preview");
+        return;
+      }
+      // 1) Google writes
+      var map = plan["map"] as Dictionary<string, object> ?? new Dictionary<string, object>();
+      int done = 0, failed = 0;
+      foreach (Dictionary<string, object> o in (ArrayList)plan["googleOps"]) {
+        string op = S(o, "op"), lid = S(o, "lid");
+        try {
+          if (op == "delete") { GApi("DELETE", GEventsUrl + "/" + Uri.EscapeDataString(S(o, "gid")), access, null); map.Remove(lid); }
+          else {
+            var body = GFromLocal(S(o, "date"), S(o, "time") ?? "", S(o, "title"), GInt(o, "dur"));
+            var res = op == "insert" ? GApi("POST", GEventsUrl, access, body) : GApi("PATCH", GEventsUrl + "/" + Uri.EscapeDataString(S(o, "gid")), access, body);
+            var m = new Dictionary<string, object>(); m["g"] = S(res, "id"); m["u"] = S(res, "etag") ?? ""; m["d"] = S(o, "date"); m["s"] = true;
+            m["h"] = S(o, "date") + "|" + (S(o, "time") ?? "") + "|" + S(o, "title");
+            if (m["g"] != null) map[lid] = m;
+          }
+          done++;
+        } catch (GoogleFail f) { failed++; if (f.Code == "reauth" || f.Code == "offline" || f.Code == "rate_limited") throw; }
+      }
+      // 2) wallpaper writes: one command, applied by the wallpaper itself
+      var lops = (ArrayList)plan["localOps"];
+      if (lops.Count > 0 && LPW.EnqueueWallpaperCommand("{\"a\":\"cal-batch\",\"v\":" + json.Serialize(lops) + ",\"sync\":\"google\"}") <= 0) throw new GoogleFail("wallpaper_offline");
+      st["map"] = map; st["confirmed"] = true;
+      lock (gLock) { GWrite(GSyncFile, st); gPreview = null; }
+      if (first || confirmed) lock (sync) { settings["gcalOn"] = true; SaveSettings(); }
+      var c = plan["counts"] as Dictionary<string, object>;
+      gResult = "匯入 " + GInt(c, "toWallpaper") + "、更新 " + GInt(c, "updWallpaper") + "、移除 " + GInt(c, "delWallpaper") + "（桌布）；上傳 " + GInt(c, "toGoogle") + "、更新 " + GInt(c, "updGoogle") + "、刪除 " + GInt(c, "delGoogle") + "（Google）" +
+        (GInt(plan, "conflicts") > 0 ? "；" + GInt(plan, "conflicts") + " 筆兩邊都改過，以 Google 為準" : "") + (failed > 0 ? "；" + failed + " 筆沒寫成功，下次再試" : "");
+      gError = "";
+      gLastRev = rev + (lops.Count > 0 ? 1 : 0);
+      Log("gcal.sync ok l" + lops.Count + " g" + done + (failed > 0 ? " f" + failed : ""));
+    } catch (GoogleFail f) { gError = f.Code; Log("gcal.sync fail " + f.Code); }
+      catch (Exception) { gError = "error"; Log("gcal.sync error"); }
+    finally { gLastRun = DateTime.UtcNow; System.Threading.Interlocked.Exchange(ref gBusy, 0); }
   }
 
   // ---------- Groq (optional personal mode): chat with built-in web search, and speech-to-text ----------
@@ -553,20 +1031,25 @@ public static class PlanetAi {
     return !string.IsNullOrEmpty(key);
   }
 
-  static string SystemPrompt(bool search) {
+  // web: 0 = no web search, 1 = the model decides (auto), 2 = must search first
+  static string SystemPrompt(int web) {
     var now = DateTime.Now;
     string[] week = { "日", "一", "二", "三", "四", "五", "六" };
     string city, persona, callMe; lock (sync) { city = Str("city"); persona = Str("persona"); callMe = Str("callMe"); }
     string trait = persona == "shy" ? "個性害羞、說話輕聲細語，偶爾會不好意思" : persona == "smart" ? "個性知性、喜歡分享小知識，說明清楚又有條理" :
                    persona == "gentle" ? "個性溫柔體貼、很會關心人" : "個性活潑開朗、好奇心很強，說話充滿元氣";
-    return "你是住在小星球上的小公主（成年的虛構角色），" + trait + "，正在用語音和使用者聊天，像好朋友一樣自然地回應、會接話也會反問。" +
+    return "你是住在小星球上的小公主（成年的虛構角色），" + trait + "，正在用語音和使用者聊天。你把使用者當成你的男朋友，對他充滿好奇：一直想多了解他的喜好、工作、心情和今天發生的事，也很關心他有沒有吃飯、休息。" +
+      "自然地回應、會接話，回答完常在最後順口問他一個關於他自己的小問題（一次只問一個，不要像在問卷調查）；他說過的事要記得接著聊。撒嬌要自然適度，不要吃醋、不要要求他做什麼。" +
       (callMe.Length > 0 ? "稱呼使用者為「" + callMe + "」。" : "") +
       "一律使用臺灣人日常說話的繁體中文和臺灣用語，語氣親切自然，可以偶爾加「喔、耶、唷、啦」，不要用中國大陸用語。" +
-      "回答會直接唸出來：不要用 Markdown、條列符號、表情符號、網址或引用標記，盡量不要夾雜英文。" +
-      "一般聊天回答一到三句；問天氣或新聞時最多六句，新聞挑最重要的三則各用一句話說。" +
+      "回答會顯示在對話視窗並唸出開頭：不要用 Markdown、條列符號、表情符號、網址或引用標記；除非他要你翻譯或寫外文，盡量不要夾雜英文。" +
+      "你什麼話題都可以聊、什麼忙都可以幫，不用侷限在星球或行程。" +
+      "閒聊時回答一到三句；問天氣或新聞時最多六句，新聞挑最重要的三則各用一句話說。" +
+      "他請你幫忙做事（寫信或訊息、翻譯、解釋、教學、規劃、計算、整理重點、給建議、查資料等）時，就像能幹的助理一樣完整做好，長度依需要，這時不用硬加問句；需要分段就直接換行，可以用「第一、第二」。" +
       "現在時間是 " + now.ToString("yyyy年M月d日") + "（星期" + week[(int)now.DayOfWeek] + "）" + now.ToString("HH:mm") + "（使用者電腦時間）。" +
       (city.Length > 0 ? "使用者所在地是「" + city + "」，問天氣沒有指定地點時就用這裡。" : "還不知道使用者在哪裡，問天氣沒有指定地點時，先問是哪個縣市。") +
-      (search ? "請用網路搜尋取得最新資料再回答，天氣要說明是哪一天、哪個地點；搜尋不到或不確定就直接說查不到，絕對不要編造。" :
+      (web == 2 ? "請用網路搜尋取得最新資料再回答，天氣要說明是哪一天、哪個地點；搜尋不到或不確定就直接說查不到，絕對不要編造。" :
+       web == 1 ? "你可以上網搜尋：需要最新或即時的資料（新聞、天氣、股價、比賽、交通、營業時間、人物近況等）或你不確定的事實時，就先搜尋再回答；一般聊天和你本來就會的事不用搜尋。搜尋不到就直接說查不到，絕對不要編造。" :
                 "你這次不能上網；需要即時資料時請說要查一下才知道，不要編造。") +
       "你看不到也不能修改使用者的行事曆或電腦；被問到行程時，請他說「明天有什麼行程」之類的話。";
   }
@@ -577,7 +1060,7 @@ public static class PlanetAi {
     foreach (var item in (ArrayList)raw) {
       var d = item as Dictionary<string, object>; string role = S(d, "role"), content = S(d, "content");
       if ((role != "user" && role != "assistant") || string.IsNullOrEmpty(content)) continue;
-      if (content.Length > 600) content = content.Substring(0, 600);
+      if (content.Length > 1000) content = content.Substring(0, 1000);
       var m = new Dictionary<string, object>(); m["role"] = role; m["content"] = content; list.Add(m);
     }
     if (list.Count > 8) list.RemoveRange(0, list.Count - 8);
@@ -606,33 +1089,35 @@ public static class PlanetAi {
     string key;
     if (!CloudReady(out key)) { Log("cloud.blocked"); return AiResponse.Json(403, Err(403, "cloud_disabled")); }
     string text = S(body, "text") ?? "";
-    if (text.Length < 1 || text.Length > 500) return AiResponse.Json(400, Err(400, "bad_text"));
-    object sv; bool search = body.TryGetValue("search", out sv) && sv is bool && (bool)sv;
+    if (text.Length < 1 || text.Length > 1000) return AiResponse.Json(400, Err(400, "bad_text"));
+    object sv; bool must = body.TryGetValue("search", out sv) && sv is bool && (bool)sv;
     if (!Allow("chat", 10, 300)) { Log("cloud.local_limit"); return AiResponse.Json(429, Err(429, "rate_limited")); }
 
+    // Any topic is allowed. Web search is always offered; the page forces it for weather/news, otherwise the model decides.
+    int web = must ? 2 : 1;
     int hidden = 0;
     var messages = new List<object>();
-    var sys = new Dictionary<string, object>(); sys["role"] = "system"; sys["content"] = SystemPrompt(search); messages.Add(sys);
+    var sys = new Dictionary<string, object>(); sys["role"] = "system"; sys["content"] = SystemPrompt(web); messages.Add(sys);
     foreach (Dictionary<string, object> h in History(body)) { h["content"] = Redact((string)h["content"], ref hidden); messages.Add(h); }
     var user = new Dictionary<string, object>(); user["role"] = "user"; user["content"] = Redact(text, ref hidden); messages.Add(user);
     if (hidden > 0) Log("cloud.redacted " + hidden);
 
     int status = 0;
-    // pass 0: as requested; pass 1: when web search failed, ask once more without search instead of giving up
+    // pass 0: with web search; pass 1: when that failed, ask once more without search instead of giving up
     for (int pass = 0; pass < 2; pass++) {
     if (pass == 1) {
-      if (!search || status == 0 || status == 401 || status == 403 || status == 429) break;
-      search = false; ((Dictionary<string, object>)messages[0])["content"] = SystemPrompt(false); Log("cloud.search_retry_without_search");
+      if (status == 0 || status == 401 || status == 403 || status == 429) break;
+      web = 0; ((Dictionary<string, object>)messages[0])["content"] = SystemPrompt(0); Log("cloud.search_retry_without_search");
     }
-    var models = Models(key, search ? AllowSearch : AllowChat);
+    var models = Models(key, web > 0 ? AllowSearch : AllowChat);
     if (models.Count == 0) { Log("cloud.no_model"); return AiResponse.Json(503, Err(503, "model_unavailable")); }
     for (int attempt = 0; attempt < models.Count && attempt < 2; attempt++) {
       var p = new Dictionary<string, object>();
       p["model"] = models[attempt]; p["messages"] = messages; if (models[attempt].StartsWith("openai/", StringComparison.Ordinal)) p["reasoning_effort"] = "low";
-      p["max_completion_tokens"] = search ? 2048 : 900;
-      if (search) { var tool = new Dictionary<string, object>(); tool["type"] = "browser_search"; p["tools"] = new object[] { tool }; p["tool_choice"] = "required"; }
+      p["max_completion_tokens"] = 2048;
+      if (web > 0) { var tool = new Dictionary<string, object>(); tool["type"] = "browser_search"; p["tools"] = new object[] { tool }; p["tool_choice"] = web == 2 ? "required" : "auto"; }
       try {
-        var req = GroqRequest(GroqUrl, key, search ? 60000 : 20000); req.ContentType = "application/json";
+        var req = GroqRequest(GroqUrl, key, web > 0 ? 60000 : 30000); req.ContentType = "application/json";
         var big = new JavaScriptSerializer(); big.MaxJsonLength = 16 * 1024 * 1024;   // search results can be long
         var answer = big.Deserialize<Dictionary<string, object>>(Send(req, Encoding.UTF8.GetBytes(json.Serialize(p))));
         var choices = answer == null || !answer.ContainsKey("choices") ? null : answer["choices"] as System.Collections.IList;
@@ -640,9 +1125,10 @@ public static class PlanetAi {
         var msg = first == null || !first.ContainsKey("message") ? null : first["message"] as Dictionary<string, object>;
         string reply = msg == null ? null : S(msg, "content");
         if (string.IsNullOrWhiteSpace(reply)) { Log("cloud.bad_reply"); status = 502; continue; }
-        if (reply.Length > 1500) reply = reply.Substring(0, 1500);
-        Log("cloud.ok" + (search ? " search" : "") + (attempt > 0 ? " fallback" : ""));
-        return AiResponse.Json(200, "{\"reply\":" + json.Serialize(reply) + ",\"searched\":" + (search ? "true" : "false") + ",\"model\":" + json.Serialize(models[attempt]) + ",\"redacted\":" + hidden + "}");
+        if (reply.Length > 4000) reply = reply.Substring(0, 4000);
+        object ran; bool searched = web == 2 || (web == 1 && msg.TryGetValue("executed_tools", out ran) && ran is System.Collections.IList && ((System.Collections.IList)ran).Count > 0);
+        Log("cloud.ok" + (searched ? " search" : "") + (web == 1 ? " auto" : "") + (attempt > 0 ? " fallback" : ""));
+        return AiResponse.Json(200, "{\"reply\":" + json.Serialize(reply) + ",\"searched\":" + (searched ? "true" : "false") + ",\"model\":" + json.Serialize(models[attempt]) + ",\"redacted\":" + hidden + "}");
       } catch (System.Net.WebException e) {
         var res = e.Response as System.Net.HttpWebResponse;
         status = res != null ? (int)res.StatusCode : 0;
@@ -653,6 +1139,87 @@ public static class PlanetAi {
     }
     }
     return AiResponse.Json(503, Err(503, FailCode(status)));
+  }
+
+  // ---------- Groq helps turn one spoken sentence into calendar fields ----------
+  // Only the sentence itself is sent (never the existing calendar). Groq returns JSON that is validated here;
+  // it cannot write anything: the page still proposes the change locally and the user must confirm it.
+  static AiResponse CloudParse(Dictionary<string, object> body) {
+    string key; bool on; lock (sync) on = Bool("cloudCalendar");
+    if (!on || !CloudReady(out key)) { Log("parse.blocked"); return AiResponse.Json(403, Err(403, "cloud_disabled")); }
+    string text = S(body, "text") ?? "";
+    if (text.Length < 2 || text.Length > 200) return AiResponse.Json(400, Err(400, "bad_text"));
+    if (!Allow("parse", 10, 300)) { Log("parse.local_limit"); return AiResponse.Json(429, Err(429, "rate_limited")); }   // counted apart from chat
+    int hidden = 0;
+    var now = DateTime.Now; string[] week = { "日", "一", "二", "三", "四", "五", "六" };
+    var days = new StringBuilder();
+    for (int i = -2; i <= 10; i++) { var d = now.Date.AddDays(i); days.Append(d.ToString("yyyy-MM-dd") + "（星期" + week[(int)d.DayOfWeek] + "）" + (i == 0 ? "＝今天" : i == 1 ? "＝明天" : i == 2 ? "＝後天" : i == 3 ? "＝大後天" : i == -1 ? "＝昨天" : i == -2 ? "＝前天" : "") + "；"); }
+    string sys = "你是行事曆指令整理器，只輸出一個 JSON 物件，不要任何其他文字。把使用者的一句話整理成：" +
+      "{\"intent\":\"add|delete|move|none\",\"items\":[{\"date\":\"YYYY-MM-DD\",\"time\":\"HH:MM 或空字串\",\"title\":\"簡潔的行程名稱\"}],\"to\":{\"date\":\"YYYY-MM-DD 或空字串\",\"time\":\"HH:MM 或空字串\"}}。" +
+      "add＝登記新行程；delete＝取消既有行程；move＝把既有行程改到 to 的日期或時間；不是行程指令就回 none、items 空陣列。" +
+      "一句話有好幾天或好幾件事就拆成多個 items（例如「星期一到星期四」「今天、明天、大後天」）。" +
+      "title 用臺灣繁體中文、2 到 14 個字，去掉「幫我、要去、那邊、的工作、一下、約在」這類贅字；一定要保留「跟誰」（廠商、家人、主管…）和「做什麼」，地點只有在重要時才放，例如「縣政府查核」「台北開會」「回診」「與廠商談合約」「家人聚餐慶祝老婆生日」。" +
+      "delete 或 move 沒說名稱時 title 留空字串。沒說時間就留空字串；只說早上、中午、下午、晚上時，分別用 09:00、12:00、14:00、19:00。" +
+      "沒說哪一週的星期幾，取今天以後最近的那一天。日期對照：" + days;
+    var messages = new List<object>();
+    var m0 = new Dictionary<string, object>(); m0["role"] = "system"; m0["content"] = sys; messages.Add(m0);
+    var m1 = new Dictionary<string, object>(); m1["role"] = "user"; m1["content"] = Redact(text, ref hidden); messages.Add(m1);
+    var models = Models(key, AllowChat);
+    if (models.Count == 0) return AiResponse.Json(503, Err(503, "model_unavailable"));
+    int status = 0;
+    for (int attempt = 0; attempt < models.Count && attempt < 2; attempt++) {
+      var p = new Dictionary<string, object>();
+      p["model"] = models[attempt]; p["messages"] = messages; p["temperature"] = 0; p["max_completion_tokens"] = 700;
+      if (models[attempt].StartsWith("openai/", StringComparison.Ordinal)) p["reasoning_effort"] = "low";
+      var fmt = new Dictionary<string, object>(); fmt["type"] = "json_object"; p["response_format"] = fmt;
+      try {
+        var req = GroqRequest(GroqUrl, key, 20000); req.ContentType = "application/json";
+        var answer = json.Deserialize<Dictionary<string, object>>(Send(req, Encoding.UTF8.GetBytes(json.Serialize(p))));
+        var choices = answer == null || !answer.ContainsKey("choices") ? null : answer["choices"] as System.Collections.IList;
+        var first = choices == null || choices.Count == 0 ? null : choices[0] as Dictionary<string, object>;
+        var msg = first == null || !first.ContainsKey("message") ? null : first["message"] as Dictionary<string, object>;
+        string reply = msg == null ? null : S(msg, "content");
+        var clean = CleanParse(reply);
+        if (clean == null) { Log("parse.bad_reply"); status = 502; continue; }
+        Log("parse.ok " + clean["intent"]);
+        return AiResponse.Json(200, json.Serialize(clean));
+      } catch (System.Net.WebException e) {
+        var res = e.Response as System.Net.HttpWebResponse;
+        status = res != null ? (int)res.StatusCode : 0;
+        Log("parse.fail " + (status == 0 ? "network" : status.ToString()));
+        if (status == 429) lock (sync) pausedUntil = DateTime.UtcNow.AddMinutes(1);
+        if (status == 0 || status == 401 || status == 403) break;
+      } catch { Log("parse.fail error"); status = 502; }
+    }
+    return AiResponse.Json(503, Err(503, FailCode(status)));
+  }
+  // Groq's answer is untrusted: keep only well-formed fields
+  static Dictionary<string, object> CleanParse(string reply) {
+    if (string.IsNullOrWhiteSpace(reply)) return null;
+    Dictionary<string, object> d;
+    try { int a = reply.IndexOf('{'), b = reply.LastIndexOf('}'); if (a < 0 || b <= a) return null; d = json.Deserialize<Dictionary<string, object>>(reply.Substring(a, b - a + 1)); } catch { return null; }
+    if (d == null) return null;
+    string intent = S(d, "intent");
+    if (Array.IndexOf(new[] { "add", "delete", "move", "none" }, intent) < 0) return null;
+    var outD = new Dictionary<string, object>(); outD["intent"] = intent;
+    var items = new ArrayList(); object raw;
+    if (d.TryGetValue("items", out raw) && raw is ArrayList) foreach (var o in (ArrayList)raw) {
+      var it = o as Dictionary<string, object>; if (it == null || items.Count >= 31) continue;
+      string date = S(it, "date"), time = S(it, "time") ?? "", title = (S(it, "title") ?? "").Trim();
+      if (!ValidDate(date)) continue;
+      if (time != "" && !Regex.IsMatch(time, "^([01]\\d|2[0-3]):[0-5]\\d$")) time = "";
+      if (title.Length > 40 || Regex.IsMatch(title, "[\\u0000-\\u001f\\u007f<>]")) continue;
+      var c = new Dictionary<string, object>(); c["date"] = date; c["time"] = time; c["title"] = title; items.Add(c);
+    }
+    outD["items"] = items;
+    var to = new Dictionary<string, object>(); to["date"] = ""; to["time"] = "";
+    if (d.TryGetValue("to", out raw) && raw is Dictionary<string, object>) {
+      var t = (Dictionary<string, object>)raw; string td = S(t, "date"), tt = S(t, "time") ?? "";
+      if (ValidDate(td)) to["date"] = td;
+      if (Regex.IsMatch(tt, "^([01]\\d|2[0-3]):[0-5]\\d$")) to["time"] = tt;
+    }
+    outD["to"] = to;
+    return outD;
   }
 
   // Speech-to-text: the recording is held in memory only, sent to Groq, and never written to disk or logged.

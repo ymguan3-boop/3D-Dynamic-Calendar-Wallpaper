@@ -100,7 +100,7 @@
   .form{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
   .form label{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:var(--ink-dim);font-family:var(--serif);letter-spacing:.06em}
   .form .wide{grid-column:1/-1}
-  input[type=date],input[type=time],input[type=text]{font:inherit;font-size:13px;color:var(--ink);padding:7px 9px;border-radius:8px;
+  input[type=date],input[type=time],input[type=text],input[type=password]{font:inherit;font-size:13px;color:var(--ink);padding:7px 9px;border-radius:8px;
     border:1.5px solid var(--line);background:#fffdf7;outline:none;width:100%}
   input:focus{border-color:var(--kraft);box-shadow:0 0 0 3px rgba(201,168,124,.25)}
   .swatches{display:flex;gap:8px;align-items:center}
@@ -158,13 +158,20 @@
     </div>
     <div class="key-tools"><label for="groqKey">Groq API 金鑰</label><input id="groqKey" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…"><button class="btn cream" id="saveKey">儲存金鑰</button><a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">申請免費 Groq API 金鑰 ↗</a><small id="keyState" role="status"></small></div>
     <div class="ai-row"><label><input type="checkbox" id="aiStt">用 Groq 辨識語音（較準確；錄音會傳到 Groq）</label></div>
+    <div class="ai-row"><label><input type="checkbox" id="aiCal">用 Groq 幫忙整理行程（只送你說的那一句，寫入前仍會請你確認）</label></div>
     <div class="ai-row"><label>小公主的個性（Groq 聊天時使用）</label><select id="aiPersona"><option value="lively">活潑開朗</option><option value="gentle">溫柔體貼</option><option value="shy">害羞內向</option><option value="smart">知性博學</option></select></div>
     <div class="ai-row"><label>小公主怎麼稱呼你（選填）</label><input type="text" id="aiCallMe" maxlength="10" placeholder="例如：毅明哥哥"></div>
     <div class="ai-row"><label>所在地（問天氣時使用，選填）</label><input type="text" id="aiCity" maxlength="20" placeholder="例如：宜蘭縣"></div>
-    <div class="note">Groq AI 開啟後可以聊天，也能上網查天氣和新聞。送到 Groq 的是你的聊天內容、所在地和最近幾句聊天；行事曆留在這台電腦。網路查到的資訊可能有錯，重要事情請再查證。</div>
+    <div class="note">Groq AI 開啟後可以聊天，也能上網查天氣和新聞。送到 Groq 的是你的聊天內容、所在地和最近幾句聊天；勾選「用 Groq 幫忙整理行程」時，你說的行程句子也會送去整理成日期、時間和名稱。行事曆本身留在這台電腦，Groq 也不能直接修改，寫入前一定會請你確認。網路查到的資訊可能有錯，重要事情請再查證。</div>
     <div class="ai-row"><label><input type="checkbox" id="aiMask">桌面隱藏行程名稱（只顯示「行程」）</label></div>
     <div class="ai-row"><label>開啟語音對話的快速鍵</label><input type="text" id="aiHotkey" maxlength="40" placeholder="Ctrl+Alt+P"><span class="badge" id="aiHotkeyState">已啟用</span></div>
-    <div class="ai-row"><label>主動問候間隔（分鐘，至少 15）</label><input type="text" id="aiCool" maxlength="3" style="width:60px"></div>
+    <div class="ttl" style="margin-top:16px">主動問候與提醒 <small id="careState"></small></div>
+    <div class="ai-row"><label>主動問候間隔</label><select id="careEvery"><option value="0">不主動問候</option><option value="15">每 15 分鐘</option><option value="30">每 30 分鐘</option><option value="60">每 1 小時</option><option value="90">每 1.5 小時</option><option value="120">每 2 小時</option><option value="180">每 3 小時</option><option value="-1">自訂（依你的習慣）</option></select></div>
+    <div class="note" id="careSlotsNote" hidden></div>
+    <div class="ai-row"><label>行程開始前提醒</label><select id="remindBefore"><option value="0">不要</option><option value="5">5 分鐘前</option><option value="10">10 分鐘前</option><option value="15">15 分鐘前</option><option value="30">30 分鐘前</option><option value="60">1 小時前</option><option value="custom">自訂…</option></select><input type="text" id="remindMin" maxlength="4" style="width:60px" placeholder="分鐘" hidden><button class="btn cream" id="remindSave" style="flex:none" hidden>套用</button></div>
+    <div class="ai-row"><label><input type="checkbox" id="careDnd">勿擾（暫停主動問候；行程提醒照常）</label></div>
+    <div class="ai-row"><label><input type="checkbox" id="quietOn">睡眠時段（23:00–07:00）不主動問候</label></div>
+    <div class="note">關心與提醒會以對話泡泡出現在桌布的小公主頭上（只在桌面可見時看得到，不發出聲音），點一下泡泡就會關閉。同樣的間隔也用在打開對話視窗時的問候。勿擾和睡眠時段（23:00–07:00）只暫停主動問候，行程提醒照常。對話視窗的「勿擾」按鈕與這裡同步。只有「有填時間」的行程會提醒。</div>
     <div class="row">
       <button class="btn cream" id="aiSave">儲存對話設定</button>
       <button class="btn kraft" id="aiLog">清除對話紀錄檔</button>
@@ -173,7 +180,7 @@
     <div class="ttl" style="margin-top:16px">長期記憶 <small id="memState">本機加密保存</small></div>
     <div class="ai-row"><label><input type="checkbox" id="memOn">記憶功能（只記你說「記住……」的內容）</label></div>
     <div class="ai-row"><label><input type="checkbox" id="memAuto">聊天時自動記住你提到的喜好（會標示「待確認」）</label></div>
-    <div class="ai-row"><label><input type="checkbox" id="quietOn">睡眠時段（23:00–07:00）不主動問候</label></div>
+    <div class="ai-row"><label>記憶保存期限</label><select id="memKeep"><option value="0">永久保存</option><option value="30">1 個月</option><option value="90">3 個月</option><option value="182">半年</option><option value="365">1 年</option><option value="730">2 年</option><option value="custom">自訂…</option></select><input type="text" id="memKeepDays" maxlength="4" style="width:60px" placeholder="天數" hidden><button class="btn cream" id="memKeepSave" style="flex:none" hidden>套用</button></div>
     <div class="note" id="memSize">容量計算中…</div>
     <div class="row">
       <button class="btn cream" id="memList">查看記憶</button>
@@ -294,6 +301,37 @@
     <div class="list">
       <div class="head" id="listHead"></div>
       <div id="eList"></div>
+    </div>
+    <div id="gBox" hidden>
+      <div class="ttl" style="margin-top:16px">Google 行事曆同步 <small id="gState"></small></div>
+      <div class="note" id="gMsg" hidden></div>
+      <details class="note" id="gHelp">
+        <summary style="cursor:pointer">第一次使用：建立自己的 Google 連線（約 10 分鐘，只要做一次）</summary>
+        <ol style="margin:6px 0 0 18px;padding:0">
+          <li>用瀏覽器打開 Google Cloud 主控台（console.cloud.google.com），用你的 Google 帳號登入，建立一個新專案（名稱例如「小公主行事曆」）。</li>
+          <li>左上選單 →「API 和服務」→「程式庫」，搜尋「Google Calendar API」並按「啟用」。</li>
+          <li>「API 和服務」→「OAuth 同意畫面」：使用者類型選「外部」，應用程式名稱填「小公主行事曆」，填入你的 Email 後一路儲存。</li>
+          <li>在「目標對象」按「發布應用程式」改成正式版。若停在「測試中」，Google 每 7 天會要你重新連接一次。</li>
+          <li>「API 和服務」→「憑證」→「建立憑證」→「OAuth 用戶端 ID」，應用程式類型選「電腦版應用程式」，建立後把「用戶端 ID」和「用戶端密鑰」貼到下面兩格。</li>
+          <li>按「連接 Google 帳號」。Google 會說「這個應用程式未經驗證」，因為是你自己建的：按「進階」→「前往小公主行事曆」，勾選「查看及編輯行事曆中的活動」後按「繼續」。</li>
+        </ol>
+      </details>
+      <div class="ai-row"><label>用戶端 ID</label><input type="text" id="gId" maxlength="120" style="width:210px" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off"></div>
+      <div class="ai-row"><label>用戶端密鑰</label><input type="password" id="gSecret" maxlength="80" style="width:210px" placeholder="GOCSPX-…" autocomplete="off"><button class="btn cream" id="gSaveClient" style="flex:none">儲存</button></div>
+      <div class="ai-row"><label>同步方式</label><select id="gDir"><option value="both">雙向同步（桌布與 Google 互相更新）</option><option value="import">只把 Google 行程匯入桌布</option></select></div>
+      <div class="ai-row"><label><input type="checkbox" id="gOn">自動同步（Google 的變更每 10 分鐘抓一次；桌布的變更約半分鐘內上傳）</label></div>
+      <div class="row">
+        <button class="btn cream" id="gConnect">連接 Google 帳號</button>
+        <button class="btn cream" id="gSync">立即同步</button>
+        <button class="btn kraft" id="gDisconnect">中斷連接</button>
+      </div>
+      <div class="note" id="gGo" hidden></div>
+      <div id="gPreview" class="note" hidden style="border:1px dashed var(--line);padding:8px 10px;border-radius:10px">
+        <div id="gPvText"></div>
+        <ul id="gPvList" style="margin:6px 0 0 18px;padding:0"></ul>
+        <div class="row" style="margin-top:8px"><button class="btn cream" id="gConfirm">確認同步</button><button class="btn kraft" id="gCancel">先不要</button></div>
+      </div>
+      <div class="note">只同步 Google 的「主要行事曆」，範圍是 7 天前到 90 天後。登入憑證和用戶端密鑰用 Windows 加密存在這台電腦，不會送到 Groq 或其他地方。第一次同步，以及一次要刪除很多筆時，都會先列出來請你確認。兩邊同時改了同一筆，以 Google 為準。中斷連接後，已匯入桌布的行程會保留。</div>
     </div>
   </section>
   <div class="toast" id="toast"></div>
@@ -582,22 +620,32 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
       $('keyState').textContent = st.cloudConfigured ? '已加密儲存於本機' : '尚未設定金鑰';
       $('saveKey').disabled = !st.cloudAllowed;
       const set = st.settings || {};
+      $('aiCal').checked = set.cloudCalendar !== false; $('aiCal').disabled = !st.cloudAllowed;
       $('aiStt').checked = !!set.cloudStt; $('aiStt').disabled = !st.cloudAllowed || !st.cloudConfigured;
       $('aiCity').value = set.city || ''; $('aiPersona').value = set.persona || 'lively'; $('aiCallMe').value = set.callMe || '';
       $('quietOn').checked = set.quietHours !== false;
       $('aiMask').checked = !!set.maskTitles;
       $('aiHotkey').value = set.hotkey || 'Ctrl+Alt+P'; $('aiHotkeyShow').textContent = set.hotkey || 'Ctrl+Alt+P';
-      $('aiCool').value = set.greetCooldown ?? 15;
+      $('careEvery').value = String(set.careEvery ?? 60); if (!$('careEvery').value) $('careEvery').value = '60';
+      { const rb = set.remindBefore ?? 10, preset = ['0', '5', '10', '15', '30', '60'].includes(String(rb));
+        $('remindBefore').value = preset ? String(rb) : 'custom'; $('remindMin').hidden = $('remindSave').hidden = preset; if (!preset) $('remindMin').value = rb; }
+      const custom = set.careEvery === -1, slots = Array.isArray(set.careSlots) ? set.careSlots : [];
+      $('careSlotsNote').hidden = !custom;
+      $('careSlotsNote').textContent = !custom ? '' : slots.length ? '小公主會在這些時段主動問候：' + slots.map(x => `${x.from}～${x.to}${x.times > 1 ? `（${x.times} 次）` : ''}`).join('、') + '。想改時間，直接跟小公主說「改成中午和晚上關心我」。'
+        : '還沒說喜歡的時段：小公主會照你平常來找她聊天的時間問候（剛開始先早、中、晚各一次）。想指定時間，跟她說「早上 8 點到 10 點之間問候我 2 次」。';
+      $('careDnd').checked = !!set.dnd;
+      $('careState').textContent = set.dnd ? '勿擾中' : (set.careEvery === -1 ? '自訂時段' : set.careEvery ? '每 ' + (set.careEvery >= 60 ? set.careEvery / 60 + ' 小時' : set.careEvery + ' 分鐘') + '主動問候一次' : '不主動問候');
+      showKeep(set.memKeepDays ?? 0);
       $('aiHotkeyState').textContent = st.hotkeyActive ? '已啟用' : '被占用'; $('aiHotkeyState').classList.toggle('off', !st.hotkeyActive);
     } catch (e) { $('aiMode').textContent = '桌布沒有執行'; }
   }
   $('aiOpen').onclick = async () => { try { const r = await aiPost('/ai/open-chat'); toast(r.ok ? '正在開啟語音對話…' : '無法開啟'); } catch (e) { toast('桌布沒有執行'); } };
   $('aiSave').onclick = async () => {
-    const cool = Math.max(15, Math.min(240, parseInt($('aiCool').value, 10) || 15));
-    const r = await aiPost('/ai/settings', { maskTitles: $('aiMask').checked, hotkey: $('aiHotkey').value.trim() || 'Ctrl+Alt+P', greetCooldown: cool, city: $('aiCity').value.trim(), persona: $('aiPersona').value, callMe: $('aiCallMe').value.trim() });
+    const r = await aiPost('/ai/settings', { maskTitles: $('aiMask').checked, hotkey: $('aiHotkey').value.trim() || 'Ctrl+Alt+P', city: $('aiCity').value.trim(), persona: $('aiPersona').value, callMe: $('aiCallMe').value.trim() });
     toast(r.ok ? '對話設定已儲存' : '請檢查快速鍵（例如 Ctrl+Alt+P）、所在地和稱呼（只能用文字，最多 10 個字）');
     setTimeout(loadAi, 1500);
   };
+  $('aiCal').onchange = async () => { const r = await aiPost('/ai/settings', { cloudCalendar: $('aiCal').checked }); toast(r.ok ? ($('aiCal').checked ? 'Groq 模式下會幫忙整理行程' : '行程改回只用本機整理') : '無法變更'); loadAi(); };
   // 錄音要送到雲端：開啟時另外確認一次
   $('aiStt').onchange = async () => {
     const on = $('aiStt').checked;
@@ -606,6 +654,48 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
     toast(r.ok ? (on ? '已開啟 Groq 語音辨識' : '已改回本機語音辨識') : '無法變更');
     loadAi();
   };
+  // 選「自訂」：打開對話視窗，小公主會先問你喜歡什麼時候被關心
+  async function chooseCustomCare() {
+    const r = await aiPost('/ai/settings', { careEvery: -1, careAsk: true, greetCooldown: 15, greetPerHour: 2 });
+    if (!r.ok) return toast('無法變更');
+    toast('小公主想先問你喜歡什麼時候被關心喔！');
+    try { await aiPost('/ai/open-chat'); } catch {}
+    loadAi();
+  }
+  $('remindSave').onclick = async () => {
+    const v = parseInt($('remindMin').value, 10);
+    if (!(v >= 1 && v <= 1440)) return toast('請填 1 到 1440 分鐘');
+    const r = await aiPost('/ai/settings', { remindBefore: v }); toast(r.ok ? `行程開始前 ${v} 分鐘提醒` : '無法變更'); loadAi();
+  };
+  for (const [id, key, num] of [['careEvery', 'careEvery', 1], ['remindBefore', 'remindBefore', 1], ['careDnd', 'dnd']]) $(id).onchange = async () => {
+    if (id === 'careEvery' && $(id).value === '-1') return chooseCustomCare();
+    if (id === 'remindBefore' && $(id).value === 'custom') { $('remindMin').hidden = $('remindSave').hidden = false; $('remindMin').focus(); return; }
+    const v = num ? Number($(id).value) : $(id).checked;
+    // 主動問候間隔同時用在桌布的主動問候與打開對話視窗時的問候（後者至少 15 分鐘）
+    const r = await aiPost('/ai/settings', key === 'careEvery' ? { careEvery: v, greetCooldown: Math.max(15, v || 15), greetPerHour: v ? 2 : 0 } : { [key]: v });
+    toast(r.ok ? '已儲存' : '無法變更'); loadAi();
+  };
+  /* 記憶保存期限：0 = 永久；超過期限、而且不是「固定記憶」的內容會自動刪除 */
+  function showKeep(days) {
+    const preset = ['0', '30', '90', '182', '365', '730'].includes(String(days));
+    $('memKeep').value = preset ? String(days) : 'custom';
+    $('memKeepDays').hidden = $('memKeepSave').hidden = preset;
+    if (!preset) $('memKeepDays').value = days;
+  }
+  async function saveKeep(days) {
+    if (!(days >= 0 && days <= 3650)) return toast('天數請填 1 到 3650');
+    if (days > 0 && !confirm(`超過 ${days} 天沒有再提到的記憶（固定記憶除外）會自動刪除，而且無法復原。確定嗎？`)) { loadAi(); return; }
+    const res = await aiPost('/ai/settings', { memKeepDays: days });
+    if (!res.ok) return toast('無法變更');
+    const j = await res.json().catch(() => ({}));
+    toast(days ? `已設定保存 ${days} 天${j.memRemoved ? `，已刪除 ${j.memRemoved} 則過期記憶` : ''}` : '記憶改為永久保存');
+    loadAi(); memStats();
+  }
+  $('memKeep').onchange = () => {
+    if ($('memKeep').value === 'custom') { $('memKeepDays').hidden = $('memKeepSave').hidden = false; $('memKeepDays').focus(); return; }
+    saveKeep(Number($('memKeep').value));
+  };
+  $('memKeepSave').onclick = () => saveKeep(parseInt($('memKeepDays').value, 10));
   /* ---------- 長期記憶 ---------- */
   const CAT = { S: '固定', A: '重要', B: '一般', C: '閒聊', D: '暫存' };
   const mb = n => (n / 1048576).toFixed(n < 1048576 ? 2 : 1) + ' MB';
@@ -678,6 +768,72 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
     loadAi();
   });
   loadAi();
+  // 對話視窗按了「勿擾」時，這裡的勾選也跟著變
+  if (HAS_SERVER) setInterval(async () => {
+    if (document.hidden) return;
+    try { const st = await (await fetch('/ai/status', { headers: aiHeaders, cache: 'no-store' })).json(); const d = !!st.settings?.dnd; if ($('careDnd').checked !== d) { $('careDnd').checked = d; loadAi(); } } catch {}
+  }, 3000);
+  /* ---------- Google 行事曆同步 ---------- */
+  const G_ERR = { reauth: 'Google 登入已失效，請按「重新連接」', offline: '連不上 Google，請確認網路', wallpaper_offline: '桌布沒有在執行，等桌布開著再同步',
+    no_permission: 'Google 拒絕存取：請確認已啟用 Google Calendar API，授權時也有勾選行事曆', rate_limited: 'Google 要我們慢一點，稍後會再試', google_error: 'Google 暫時沒有回應，稍後會再試',
+    locked_by_policy: '這台電腦的政策不允許連接雲端服務', not_connected: '還沒連接 Google 帳號', no_client: '請先貼上用戶端 ID 與密鑰', error: '同步時發生錯誤，稍後會再試' };
+  let gWatch = 0;
+  async function gCall(path, body) { const r = await aiPost(path, body); const j = await r.json().catch(() => ({})); return { ...j, ok: r.ok }; }
+  function gRender(g) {
+    if (!g || !g.ok) return g;
+    $('gBox').hidden = false;
+    const ready = g.allowed && g.hasClient;
+    $('gState').textContent = !g.allowed ? '政策鎖定' : !g.hasClient ? '尚未設定' : !g.connected ? '尚未連接' : g.preview ? '等你確認' :
+      g.busy ? '同步中…' : g.on ? `自動同步中${g.last ? '・最後 ' + g.last : ''}` : '已連接';
+    if (!g.hasClient && g.allowed) $('gHelp').open = true;
+    for (const id of ['gId', 'gSecret', 'gSaveClient']) $(id).disabled = !g.allowed;
+    $('gConnect').disabled = !ready; $('gConnect').textContent = g.connected ? '重新連接' : '連接 Google 帳號';
+    $('gSync').disabled = !g.connected || g.busy; $('gDisconnect').disabled = !g.connected && !g.hasClient;
+    $('gDir').value = g.dir === 'import' ? 'import' : 'both'; $('gDir').disabled = !g.allowed;
+    $('gOn').checked = !!g.on; $('gOn').disabled = !g.connected || !g.confirmed;
+    if (g.connected) $('gGo').hidden = true;
+    const pv = g.preview;
+    $('gPreview').hidden = !pv;
+    if (pv) {
+      const c = pv.counts || {};
+      $('gPvText').textContent = (pv.first ? '第一次同步會這樣做：' : '這次同步要刪除比較多行程，請先確認：') +
+        `匯入桌布 ${c.toWallpaper || 0} 筆、更新桌布 ${c.updWallpaper || 0} 筆、從桌布移除 ${c.delWallpaper || 0} 筆；` +
+        `上傳 Google ${c.toGoogle || 0} 筆、更新 Google ${c.updGoogle || 0} 筆、從 Google 刪除 ${c.delGoogle || 0} 筆。兩邊一樣的行程會直接配對，不會重複。`;
+      $('gPvList').replaceChildren(...(pv.samples || []).map(s => { const li = document.createElement('li'); li.textContent = s; return li; }));
+    }
+    const msg = g.error ? G_ERR[g.error] || G_ERR.error : g.result ? '上次同步：' + g.result : '';
+    $('gMsg').hidden = !msg || !g.connected && g.error !== 'reauth'; $('gMsg').textContent = msg;
+    return g;
+  }
+  async function loadGoogle() { if (HAS_SERVER) try { gRender(await gCall('/ai/google/status')); } catch {} }
+  $('gSaveClient').onclick = async () => {
+    const g = await gCall('/ai/google/client', { id: $('gId').value.trim(), secret: $('gSecret').value.trim() });
+    if (!g.ok) return toast(g.error === 'bad_client_id' ? '用戶端 ID 格式不對' : g.error === 'bad_client_secret' ? '用戶端密鑰格式不對' : '無法儲存');
+    $('gId').value = ''; $('gSecret').value = ''; gRender(g); toast('已加密儲存，接著按「連接 Google 帳號」');
+  };
+  $('gConnect').onclick = async () => {
+    const g = await gCall('/ai/google/connect');
+    if (!g.ok || !g.go) return toast('無法開始連接');
+    window.open(g.go, '_blank', 'noopener');
+    $('gGo').hidden = false;
+    $('gGo').textContent = '已打開 Google 登入頁（沒看到的話，請把這個網址貼到瀏覽器）：' + g.go;
+    clearInterval(gWatch); const until = Date.now() + 10 * 60e3;
+    gWatch = setInterval(async () => {
+      const s = await gCall('/ai/google/status').catch(() => null); gRender(s);
+      if (s?.connected || Date.now() > until) { clearInterval(gWatch); if (s?.connected) toast('已連接 Google 行事曆，按「立即同步」開始'); }
+    }, 3000);
+  };
+  $('gSync').onclick = async () => { $('gState').textContent = '同步中…'; const g = gRender(await gCall('/ai/google/sync')); if (g.ok && !g.preview && !g.error) toast('同步完成'); };
+  $('gConfirm').onclick = async () => { $('gState').textContent = '同步中…'; const g = gRender(await gCall('/ai/google/sync', { confirm: true })); toast(g.error ? '同步沒有完成' : '同步完成，之後會自動同步'); };
+  $('gCancel').onclick = async () => { gRender(await gCall('/ai/google/sync', { cancel: true })); toast('這次先不同步'); };
+  $('gDisconnect').onclick = async () => {
+    if (!confirm('要中斷與 Google 行事曆的連接嗎？\n已經匯入桌布的行程會保留，Google 上的行程也不會被刪除。')) return;
+    gRender(await gCall('/ai/google/disconnect')); toast('已中斷連接');
+  };
+  $('gDir').onchange = async () => { const r = await aiPost('/ai/settings', { gcalDir: $('gDir').value }); toast(r.ok ? ($('gDir').value === 'import' ? '只會把 Google 行程匯入桌布' : '桌布與 Google 會互相更新') : '無法變更'); loadGoogle(); };
+  $('gOn').onchange = async () => { const r = await aiPost('/ai/settings', { gcalOn: $('gOn').checked }); toast(r.ok ? ($('gOn').checked ? '已開啟自動同步' : '已暫停自動同步') : '無法變更'); loadGoogle(); };
+  loadGoogle();
+  if (HAS_SERVER) setInterval(() => { if (!document.hidden && !$('calendarCard').hidden) loadGoogle(); }, 5000);
   if (!HAS_SERVER) addEventListener('storage', e => { if (e.key === CAL_KEY) render(); if (e.key === DISPLAY_KEY) showDisp(); });
 </script>
 </body>

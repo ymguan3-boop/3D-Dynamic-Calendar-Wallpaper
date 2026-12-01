@@ -20,7 +20,7 @@ Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) '星球桌布.l
 if ($keep -eq 'Yes') {
   $kept = Join-Path $env:LOCALAPPDATA 'PlanetWallpaper-kept'
   New-Item -ItemType Directory -Force $kept | Out-Null
-  foreach ($f in 'data.dat', 'data.json', 'ai-settings.json', 'backups', 'memory', 'groq-key.dat') {
+  foreach ($f in 'data.dat', 'data.json', 'ai-settings.json', 'backups', 'memory', 'groq-key.dat', 'gcal-client.dat', 'gcal-token.dat', 'gcal-sync.dat') {
     $p = Join-Path $App $f; if (Test-Path $p) { Copy-Item $p (Join-Path $kept $f) -Recurse -Force }
   }
 }

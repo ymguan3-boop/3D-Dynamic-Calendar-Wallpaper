@@ -66,6 +66,8 @@ function build(name, withAi) {
     '/*BGU_SRC*/': safe('BufferGeometryUtils', read('vendor/BufferGeometryUtils.js')),
     '/*GLTF_SRC*/': safe('GLTFLoader', read('vendor/GLTFLoader.js')),
     '/*RIG_SRC*/': safe('princess-rig', read('princess-rig.js')),
+    '/*CARE_SRC*/': safe('care-schedule', read('ai/care-schedule.cjs')),
+    '/*PHONE_CURSOR*/': pngData('phone-cursor.png'),
     '/*GLB_B64*/': fs.readFileSync(path.join(root, 'models', 'princess.glb')).toString('base64'),
     '/*CART_B64*/': fs.readFileSync(path.join(root, 'models', 'icecream-cart.glb')).toString('base64'),
     '/*EXPRESSION_B64*/': fs.readFileSync(path.join(assets, 'expressions.png')).toString('base64'),
@@ -80,7 +82,7 @@ function build(name, withAi) {
 
   const icons = path.join(out, 'icons');
   fs.mkdirSync(icons);
-  for (const n of ['manager.ico', 'start.ico', 'stop.ico', 'remove.ico']) fs.copyFileSync(path.join(assets, n), path.join(icons, n));
+  for (const n of ['manager.ico', 'start.ico', 'stop.ico', 'remove.ico', 'phone.cur']) fs.copyFileSync(path.join(assets, n), path.join(icons, n));
 
   const inst = path.join(root, 'installer');
   for (const f of ['lpw.ps1', 'install.ps1', 'uninstall.ps1', 'rollback.ps1']) writePs1(path.join(inst, f), path.join(out, f));

@@ -171,6 +171,8 @@ public static class LPW {
   const string PrincessSuffix = ":princess";
   static readonly Dictionary<string, IntPtr> cursorTargets = new Dictionary<string, IntPtr>();
   const string ManagerButtonClass = "PlanetWallpaperManagerButton";
+  const string PrincessButtonClass = "PlanetWallpaperPrincessButton";
+  static IntPtr handCursor, phoneCursor;
   // Hold the delegate for the lifetime of the native window class.
   static readonly WindowProcedure managerButtonProc = ManagerButtonProc;
   static IntPtr pressedManagerButton;
@@ -249,7 +251,7 @@ public static class LPW {
       IntPtr target;
       if (!cursorTargets.TryGetValue(button.Key, out target)) {
         // One nearly transparent child above the desktop icon list, only over the app's button.
-        target = CreateWindowEx(0x08080000, ManagerButtonClass, "", 0x40000000,
+        target = CreateWindowEx(0x08080000, button.Key.EndsWith(PrincessSuffix, StringComparison.Ordinal) ? PrincessButtonClass : ManagerButtonClass, "", 0x40000000,
           0, 0, 0, 0, desktopView, IntPtr.Zero, instance, IntPtr.Zero);
         if (target == IntPtr.Zero) continue;
         if (!SetLayeredWindowAttributes(target, 0, 1, 2)) { DestroyWindow(target); continue; }
@@ -285,10 +287,22 @@ public static class LPW {
     };
   }
   [DllImport("user32.dll")] static extern IntPtr SetCursor(IntPtr cursor);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr LoadImage(IntPtr instance, string name, uint type, int cx, int cy, uint load);
+  // 小公主身上：電話游標（iconsphone.cur，讀不到就用手指游標）
+  static IntPtr LoadPhoneCursor() {
+    try {
+      string file = System.IO.Path.Combine(root ?? "", "icons", "phone.cur");
+      if (System.IO.File.Exists(file)) { IntPtr c = LoadImage(IntPtr.Zero, file, 2, 0, 0, 0x10 | 0x40); if (c != IntPtr.Zero) return c; }
+    } catch { }
+    return handCursor;
+  }
   static void ObserveDesktopPointer() {
     IntPtr instance = GetModuleHandle(null), desktopView = IntPtr.Zero;
     WindowClass cursorClass = ManagerButtonWindowClass(instance);
-    bool cursorClassReady = RegisterClass(ref cursorClass) != 0;
+    handCursor = cursorClass.Cursor; phoneCursor = LoadPhoneCursor();
+    WindowClass princessClass = ManagerButtonWindowClass(instance);
+    princessClass.ClassName = PrincessButtonClass; princessClass.Cursor = phoneCursor;
+    bool cursorClassReady = RegisterClass(ref cursorClass) != 0 && RegisterClass(ref princessClass) != 0;
     int tick = 0;
     POINT? pressedAt = null;
     bool wasDown = false;
@@ -301,7 +315,12 @@ public static class LPW {
       POINT point;
       IntPtr hit = GetCursorPos(out point) ? WindowFromPoint(point) : IntPtr.Zero;
       bool overManagerButton = cursorTargets.ContainsValue(hit);
-      if (overManagerButton && cursorClass.Cursor != IntPtr.Zero) SetCursor(cursorClass.Cursor);
+      if (overManagerButton) {
+        bool overPrincess = false;
+        foreach (var entry in cursorTargets) if (entry.Value == hit) { overPrincess = entry.Key.EndsWith(PrincessSuffix, StringComparison.Ordinal); break; }
+        IntPtr shape = overPrincess ? phoneCursor : handCursor;
+        if (shape != IntPtr.Zero) SetCursor(shape);
+      }
       bool onDesktop = overManagerButton || IsDesktopWindow(hit);
       if (pressedManagerButton != hit) pressedManagerButton = IntPtr.Zero;
       if (down && !wasDown) pressedAt = onDesktop && !overManagerButton ? (POINT?)point : null;
@@ -510,6 +529,7 @@ public static class LPW {
           System.Threading.Interlocked.Exchange(ref managerRequested, 1);
           body = Encoding.ASCII.GetBytes("ok"); type = "text/plain";
         }
+        else if (path == "/oauth/google" && method == "GET" && PlanetAi.Enabled) { var gr = PlanetAi.GoogleCallback(parts[1]); body = gr.Body; type = gr.Type; code = gr.Code; }
         else if (path == "/ping") { body = Encoding.ASCII.GetBytes("ok"); type = "text/plain"; }
         else if (path == "/index.html" || path == "/control.html" || path == "/princess-chat.html")
           body = PlanetAi.InjectSession(System.IO.File.ReadAllBytes(System.IO.Path.Combine(root, path.Substring(1))));

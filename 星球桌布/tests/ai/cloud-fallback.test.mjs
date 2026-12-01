@@ -52,7 +52,7 @@ test('用戶端：雲端 429／離線時由本機說明原因，不假造雲端�
     assert.match(r.reply, fail.message === 'rate_limited' ? /休息一下/ : /連不上網路/);
     const greet = await aiWith(async () => { throw fail; }).handle('你好');
     assert.equal(greet.source, 'L1');
-    assert.match(greet.reply, /小公主|幫忙/);          // 有本機回答的話題照本機回答
+    assert.match(greet.reply, /(早安|午安|晚安|夜深了).*[？?]/);   // 本機的問候：好奇地問他的事          // 有本機回答的話題照本機回答
   }
 });
 test('用戶端：雲端回答被清除標籤、限制長度，而且行事曆仍走本機確認流程', async () => {

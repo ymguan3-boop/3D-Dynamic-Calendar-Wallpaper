@@ -120,6 +120,10 @@ public static class PlanetMemory {
   static int I(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v is int ? (int)v : 0; }
   static DateTime T(Dictionary<string, object> d, string k) { DateTime t; return DateTime.TryParse(S(d, k), null, System.Globalization.DateTimeStyles.RoundtripKind, out t) ? t : DateTime.MinValue; }
   static string Now() { return DateTime.UtcNow.ToString("o"); }
+  // last time the user said or confirmed it (falls back to the creation time)
+  static DateTime Last(Dictionary<string, object> d) { DateTime u = T(d, "updated"), c = T(d, "created"); return u > c ? u : c; }
+  // how long memories are kept, in days (0 = forever); set from the user's settings
+  public static int KeepDays = 0;
   static int Rank(string cat) { return Array.IndexOf(Cats, cat); }   // lower = more important
   static void Reindex() {
     index = new Dictionary<string, List<int>>();
@@ -235,6 +239,14 @@ public static class PlanetMemory {
     lock (mlock) {
       var rep = new Dictionary<string, object>(); long before = DiskBytes(); rep["before"] = before;
       int expired = items.RemoveAll(x => S(x, "cat") == "D" && T(x, "expires") != DateTime.MinValue && T(x, "expires") < DateTime.UtcNow);
+      // retention chosen by the user (0 = keep forever); pinned memories (S) are never removed automatically
+      int aged = 0;
+      if (KeepDays > 0) {
+        DateTime limit = DateTime.UtcNow.AddDays(-KeepDays);
+        aged = items.RemoveAll(x => S(x, "cat") != "S" && Last(x) < limit);
+        expired += aged;
+      }
+      rep["aged"] = aged;
       int deduped = 0, summarised = 0, evicted = 0, merged = 0;
       if (force || before >= DedupeAt) deduped = Dedupe();
       if (force || before >= SummarizeAt) summarised = Summarize(before >= FullAt || force ? 1 : 14);

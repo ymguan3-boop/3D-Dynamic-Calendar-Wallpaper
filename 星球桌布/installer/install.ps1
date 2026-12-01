@@ -60,7 +60,7 @@ try {
   }
   $icons = Join-Path $Dest 'icons'
   New-Item -ItemType Directory -Force $icons | Out-Null
-  foreach ($name in 'manager.ico', 'start.ico', 'stop.ico', 'remove.ico') {
+  foreach ($name in 'manager.ico', 'start.ico', 'stop.ico', 'remove.ico', 'phone.cur') {
     Copy-Item -LiteralPath (Join-Path $Src "icons\$name") -Destination (Join-Path $icons $name) -Force
   }
 

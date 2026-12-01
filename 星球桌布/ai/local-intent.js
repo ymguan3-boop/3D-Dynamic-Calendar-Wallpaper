@@ -266,6 +266,218 @@ export function correctAsr(text) {
   return s;
 }
 
+/* ---------------- 批次行程 ----------------
+   「星期一至星期四去縣政府查核」「星期一、二、四、五都要去醫院」
+   「星期一早上去台北開會，下午回辦公室」「星期一去宜蘭開會，星期二去公所查核，星期四要回診」
+   回傳 { events:[{date,time,title,timeAssumed?}], notes:[] }；只辨識出一個行程時回傳 null（交給一般新增）。 */
+const DAYCH = '[一二三四五六日天七1-7]';
+const NOT_UNIT = '(?![0-9點点時时號号月日十分半])';
+const WD_RANGE = `\\s*(?:至|到|~|～|-|—|－)\\s*(下(?:個|个)?)?${WK}?(${DAYCH})${NOT_UNIT}`;
+const WD_LIST = `(?:\\s*(?:，|和|跟|及|與|与|以及|還有|还有)?\\s*${WK}?${DAYCH}${NOT_UNIT})`;
+const WD_EXPR = new RegExp(`(下下|下|这|這|本|上)?(?:個|个)?${WK}(${DAYCH})${NOT_UNIT}(?:${WD_RANGE}|(${WD_LIST}*))`, 'g');
+const PERIOD_DEFAULT = [[/早上|上午|早晨|清晨/, '09:00'], [/中午/, '12:00'], [/下午|午後|午后/, '14:00'], [/傍晚/, '17:30'], [/晚上|晚間|晚间/, '19:00']];
+const cleanBatchTitle = t => t.replace(/^(和|跟|及|與|与|都|也|還|还|再|就|則|则|各|每天|每一天)+\s*/, '').replace(/\s*(都|也|和|跟|每天)$/, '').trim();
+const monFirst = wd => (wd + 6) % 7;   // 週一 = 0 … 週日 = 6；7 以上是下一週
+// m = [全文, 前綴, 第一天, 範圍尾端的「下」, 範圍尾端, 列舉]
+function weekdayDays(m) {
+  const a = monFirst(WEEKDAY[m[2]]);
+  if (m[4] != null) {                    // 範圍：一至四；週五到（下）週一會跨週
+    const b = monFirst(WEEKDAY[m[4]]), end = m[3] || b < a ? b + 7 : b, days = [];
+    for (let k = a; k <= end; k++) days.push(k);
+    return days;
+  }
+  const days = [a];
+  for (const x of (m[5] || '').matchAll(new RegExp(`(${DAYCH})${NOT_UNIT}`, 'g'))) { const k = monFirst(WEEKDAY[x[1]]); if (!days.includes(k)) days.push(k); }
+  return days.sort((x, y) => x - y);
+}
+function weekDates(pre, days, now, nextIfPast) {
+  let monday = mondayOf(startOfDay(now));
+  if (pre === '下下') monday = addDays(monday, 14);
+  else if (pre === '下') monday = addDays(monday, 7);
+  else if (pre === '上') monday = addDays(monday, -7);
+  else if (!pre && nextIfPast) monday = addDays(monday, 7);
+  return days.map(k => ymd(addDays(monday, k)));
+}
+// 相對日（長的寫在前面，「大後天」不能被當成「後天」）
+const REL_DAYS = [[/^(今明兩天|今明两天|今明天)$/, [0, 1]], [/^(明後兩天|明后两天|明後天|明后天)$/, [1, 2]], [/^(大後天|大后天)$/, [3]], [/^(後天|后天)$/, [2]],
+  [/^(明天|明日)$/, [1]], [/^(今天|今日)$/, [0]], [/^(大前天)$/, [-3]], [/^(前天)$/, [-2]], [/^(昨天|昨日)$/, [-1]]];
+const REL_EXPR = /今明兩天|今明两天|今明天|明後兩天|明后两天|明後天|明后天|大後天|大后天|大前天|後天|后天|明天|明日|今天|今日|前天|昨天|昨日/g;
+export function parseBatch(rawText, now = new Date()) {
+  let s = normalize(rawText).replace(/^(請你|请你|請|请|幫我|帮我|麻煩你|麻烦你|麻煩|麻烦|小公主|我)+/, '');
+  // 1. 把每個「星期X…」換成記號
+  const found = [];
+  s = s.replace(WD_EXPR, (...m) => { found.push({ pre: m[1] || '', days: weekdayDays(m) }); return `§${found.length - 1}§`; });
+  // 「今天、明天、大後天」「今明兩天」「明後天」：每個相對日各自換成記號
+  const today0 = startOfDay(now);
+  s = s.replace(REL_EXPR, w => { found.push({ fixed: REL_DAYS.find(([re]) => re.test(w))[1].map(n => ymd(addDays(today0, n))) }); return `§${found.length - 1}§`; });
+  if (!found.length) return null;
+  // 同一句裡沒說哪一週的星期幾視為同一週：最早的那天已經過了，就整組排到下週（當天算這週）
+  const plainDays = found.filter(f => !f.fixed && !f.pre).map(f => f.days[0]);
+  const nextIfPast = plainDays.length > 0 && Math.min(...plainDays) < monFirst(now.getDay());
+  const groups = found.map(f => f.fixed || weekDates(f.pre, f.days, now, nextIfPast));
+  // 2. 斷成一段一段：逗號、分號、「然後」，或是新的星期／時段開頭（語音輸入沒有標點）
+  const pieces = s.split(/[，;；]|然後|然后|接著|接着|再來|再来/).map(x => x.trim()).filter(Boolean);
+  const segs = [];
+  const SPLIT_AT = /§\d+§|早上|上午|中午|下午|傍晚|晚上/g;
+  for (const piece of pieces) {
+    let start = 0, x;
+    SPLIT_AT.lastIndex = 0;
+    while ((x = SPLIT_AT.exec(piece))) {
+      if (x.index <= start) continue;
+      const chunk = piece.slice(start, x.index), plain = chunk.replace(/§\d+§/g, ' ');
+      const tm = parseTime(plain);
+      const hasTitle = cleanBatchTitle(extractTitle(plain, [tm?.match])).length >= 2;
+      if (hasTitle || (x[0].startsWith('§') && tm?.time)) { segs.push(chunk); start = x.index; }
+    }
+    segs.push(piece.slice(start));
+  }
+  // 3. 每段：日期（沒有就沿用上一段）、時間、標題（沒有就用下一段的）
+  const parsed = [];
+  let lastDates = null;
+  for (const seg of segs) {
+    const g = [...seg.matchAll(/§(\d+)§/g)].flatMap(x => groups[Number(x[1])]);
+    const plain = seg.replace(/§\d+§/g, ' ');
+    let dates = g.length ? g : null;
+    const od = dates ? null : parseDate(plain, now);
+    if (!dates && od?.date) dates = [od.date];
+    if (!dates) dates = lastDates;
+    if (!dates) return null;
+    lastDates = dates;
+    const t = parseTime(plain);
+    if (t?.error) return null;
+    let time = t?.time || '', assumed = false;
+    if (!time) for (const [re, hm] of PERIOD_DEFAULT) if (re.test(plain)) { time = hm; assumed = true; break; }
+    const title = cleanBatchTitle(extractTitle(plain, [od?.match, t?.match]));
+    parsed.push({ dates, time, assumed, pm: t?.assumed === 'pm', title: title.length >= 2 ? title : '' });
+  }
+  for (let i = parsed.length - 2; i >= 0; i--) if (!parsed[i].title) parsed[i].title = parsed[i + 1].title;
+  const events = [], notes = new Set();
+  for (const p of parsed) {
+    if (!p.title) continue;
+    if (p.assumed) notes.add('period');
+    if (p.pm) notes.add('pm');
+    for (const date of p.dates) if (!events.some(e => e.date === date && e.time === p.time && e.title === p.title))
+      events.push({ date, time: p.time, title: p.title, ...(p.assumed ? { timeAssumed: true } : {}) });
+  }
+  if (events.length > 31) return { events: [], tooMany: true };
+  if (events.length < 2) return null;
+  events.sort((a, b) => (a.date + (a.time || '00:00')).localeCompare(b.date + (b.time || '00:00')));
+  return { events, notes: [...notes] };
+}
+
+/* ---------------- 批次取消＋登記 ----------------
+   「取消明天的縣政府查核，改登記大後天的縣政府查核」「取消今天、明天的查核」「刪除週一和週三的會議，新增週五開會」
+   回傳 { ops:[{ op:'delete', dates:[], time, title } | { op:'add', events:[{date,time,title}] }] }；
+   只有單一取消（一天）時回傳 null，交給原本的取消流程。 */
+const DEL_WORDS = /(取消|刪除|删除|刪掉|删掉|移除|拿掉|去掉)/g;
+const ADD_WORDS = /(登記|登记|新增|加入|記下|记下|預約|预约|安排)/;
+// 一段文字裡的日期（星期幾、今天明天…、或一般日期），回傳日期與剩下的文字
+function datesIn(text, now) {
+  const found = [];
+  let s = text.replace(WD_EXPR, (...m) => { found.push({ pre: m[1] || '', days: weekdayDays(m) }); return ' '; });
+  const today0 = startOfDay(now);
+  s = s.replace(REL_EXPR, w => { found.push({ fixed: REL_DAYS.find(([re]) => re.test(w))[1].map(n => ymd(addDays(today0, n))) }); return ' '; });
+  const plainDays = found.filter(f => !f.fixed && !f.pre).map(f => f.days[0]);
+  const nextIfPast = plainDays.length > 0 && Math.min(...plainDays) < monFirst(now.getDay());
+  let dates = found.flatMap(f => f.fixed || weekDates(f.pre, f.days, now, nextIfPast));
+  if (!dates.length) { const d = parseDate(s, now); if (d?.date) { dates = [d.date]; s = s.replace(d.match, ' '); } }
+  return { dates: [...new Set(dates)].sort(), rest: s };
+}
+// 「這個行程」「那些」：指剛剛列出來或剛剛談到的行程
+export const REFER = /(剛剛那個|刚刚那个|剛剛的|刚刚的|上面的|這幾個|这几个|這些|这些|那些|這個|这个|那個|那个|它們|它们|它)/g;
+const MOVE_WORDS = /(改到|改成|改為|改为|延到|延後到|延后到|延期到|移到|挪到|換到|换到|調到|调到|改期到|改在)/;
+const GARBAGE_TITLE = /改到|改成|取消|刪除|删除|登記|登记|延到|移到/;
+export function parseOps(rawText, now = new Date()) {
+  let s = normalize(rawText).replace(/^(請你|请你|請|请|幫我|帮我|麻煩你|麻烦你|麻煩|麻烦|小公主)+/, '');
+  if (!s.match(DEL_WORDS)) return null;
+  s = s.replace(/改成登記|改成登记|改登記|改登记|改記|改记|再登記|再登记|另外登記|另外登记|改排|改約|改约/g, '登記');
+  const parts = s.split(/[，;；]|然後|然后|並且|并且|另外|接著|接着|再來|再来/).map(x => x.trim()).filter(Boolean)
+    .flatMap(p => p.split(/(?=登記|登记|新增|取消|刪除|删除|刪掉|删掉|移除|改到|改成|改為|改为|延到|延後到|延后到|延期到|移到|挪到|換到|换到|調到|调到|改期到|改在)/).map(x => x.trim()).filter(Boolean));
+  const ops = [];
+  for (const part of parts) {
+    const isDel = !!part.match(DEL_WORDS), isMove = !isDel && MOVE_WORDS.test(part), isAdd = !isDel && !isMove && ADD_WORDS.test(part);
+    const refers = !!part.match(REFER);
+    const { dates, rest } = datesIn(part.replace(DEL_WORDS, ' ').replace(ADD_WORDS, ' ').replace(MOVE_WORDS, ' ').replace(REFER, ' '), now);
+    const t = parseTime(rest);
+    const title = cleanBatchTitle(extractTitle(rest, [t?.match]).replace(/^(把|將|将)\s*/, '').replace(/(所有|全部)/g, '').replace(/\s*(都|也|了)$/, '').trim());
+    if (GARBAGE_TITLE.test(title)) return null;
+    const prev = ops[ops.length - 1];
+    if (isMove) {
+      // 改到後天改到大後天：以最後說的為準（自己更正）
+      const to = { date: dates[dates.length - 1] || null, time: t?.time || null };
+      if (!to.date && !to.time) return null;
+      if (prev && prev.op === 'move') prev.to = to; else ops.push({ op: 'move', to });
+      continue;
+    }
+    // 沒有動詞的一段接在上一段後面：「取消今天，明天的查核」
+    if (!isDel && !isAdd && prev) {
+      if (prev.op === 'delete') { prev.dates = [...new Set([...prev.dates, ...dates])].sort(); prev.title = prev.title || title; prev.time = prev.time || t?.time || ''; prev.refers = prev.refers || refers; }
+      else if (prev.op === 'add') prev.parts.push({ dates, time: t?.time || '', title });
+      else if (prev.op === 'move' && dates.length) prev.to.date = dates[dates.length - 1];
+      continue;
+    }
+    if (!isDel && !isAdd) return null;
+    if (isDel) ops.push({ op: 'delete', dates, time: t?.time || '', title, refers });
+    else ops.push({ op: 'add', parts: [{ dates, time: t?.time || '', title }] });
+  }
+  // 「取消…，改到…」：取消的那些行程改到新的日期（等於修改日期）
+  const merged = [];
+  for (const o of ops) {
+    const prev = merged[merged.length - 1];
+    if (o.op === 'move') { if (!prev || prev.op !== 'delete') return null; merged[merged.length - 1] = { op: 'move', from: prev, to: o.to }; continue; }
+    merged.push(o);
+  }
+  // 標題沒說的：取消的用後面的、登記的用前面取消的（「取消明天的查核，改登記大後天」）
+  const src = o => o.op === 'move' ? o.from : o;
+  const delTitle = merged.map(src).find(o => o.dates && o.title && o.op !== 'add')?.title || '';
+  for (const o of merged.map(src)) if (o.op === 'delete' && !o.title && !o.refers) o.title = merged.map(src).find(x => x !== o && x.op === 'delete' && x.title)?.title || '';
+  const out = [];
+  for (const o of merged) {
+    if (o.op !== 'add') { const f = src(o); if (!f.dates.length && !f.refers) return null; out.push(o); continue; }
+    const events = [];
+    for (const p of o.parts) {
+      const title = p.title || delTitle;
+      if (!p.dates.length || !title) return null;
+      for (const date of p.dates) events.push({ date, time: p.time, title });
+    }
+    out.push({ op: 'add', events });
+  }
+  const dels = out.filter(o => o.op !== 'add');
+  if (!dels.length) return null;
+  // 單一取消（一天、沒有要改到別天）交給原本的取消流程
+  if (out.length === 1 && out[0].op === 'delete' && out[0].dates.length < 2) return null;
+  return { ops: out };
+}
+
+/* ---------------- 喜歡被關心的時段 ----------------
+   「早上、中午、晚上」「早中晚」「早上 8 點到 10 點之間問候 2 次」「下午兩點到四點和晚上」
+   回傳 [{ from:'HH:MM', to:'HH:MM', times }]（依時間排序）；聽不出時段回傳 null */
+const CARE_PERIODS = [[/早上|早晨|上午|一早|起床/, '08:00', '10:00'], [/中午|午餐|午休/, '12:00', '13:30'], [/下午/, '14:00', '17:00'],
+  [/傍晚|下班/, '17:00', '19:00'], [/晚上|晚餐|晚間|晚间/, '19:00', '21:30'], [/睡前|睡覺前|睡觉前/, '22:00', '23:00']];
+const PERIOD_WORD = '(?:早上|上午|中午|下午|傍晚|晚上)';
+export function parseCareSlots(text) {
+  let s = normalize(text).replace(/早中晚/g, '早上，中午，晚上');
+  const slots = [];
+  const timesIn = t => { const m = t.match(new RegExp(`(${NUM})(?:次|遍)`)); const n = m ? cnNumber(m[1]) : 1; return Math.max(1, Math.min(6, n || 1)); };
+  // 1. 明確的區間：早上 8 點到 10 點（之間問候 2 次）
+  const RANGE = new RegExp(`(${PERIOD_WORD}?\\s*${NUM}(?:點|点|時|时)(?:半|${NUM}分?)?)\\s*(?:到|至|~|～|-|—)\\s*(${PERIOD_WORD}?\\s*${NUM}(?:點|点|時|时)(?:半|${NUM}分?)?)((?:(?!和|跟|還有|还有|以及)[^，;；])*)`, 'g');
+  s = s.replace(RANGE, (all, a, b, rest) => {
+    const pa = parseTime(a), period = a.match(new RegExp(PERIOD_WORD))?.[0] || '';
+    const pb = parseTime(new RegExp(PERIOD_WORD).test(b) ? b : period + b);
+    if (pa?.time && pb?.time && pa.time < pb.time) slots.push({ from: pa.time, to: pb.time, times: timesIn(rest) });
+    return '，';
+  });
+  // 2. 時段名稱：早上、中午、晚上……（同一段裡有「2 次」就照次數）
+  for (const clause of s.split(/[，;；、]|和|跟|還有|还有|以及/)) {
+    for (const [re, from, to] of CARE_PERIODS) if (re.test(clause) && !slots.some(x => x.from === from)) slots.push({ from, to, times: timesIn(clause) });
+  }
+  if (!slots.length) return null;
+  return slots.sort((x, y) => x.from.localeCompare(y.from)).slice(0, 6);
+}
+export function describeCareSlots(slots) {
+  return slots.map(x => `${describeTime(x.from)}～${describeTime(x.to).replace(/^(上午|下午|中午|晚上|凌晨) /, (m, p) => describeTime(x.from).startsWith(p) ? '' : m)}${x.times > 1 ? ` 問候 ${x.times} 次` : ''}`).join('、');
+}
+
 /* classify(text, { now, pending }) → { intent, date?, range?, time?, title?, issues:[], text } */
 export function classify(rawText, ctx = {}) {
   const now = ctx.now || new Date();
@@ -292,10 +504,20 @@ export function classify(rawText, ctx = {}) {
   if (RX.memQuery.test(s)) { out.intent = 'memory_query'; out.memText = s; return out; }
   const memForget = s.match(RX.memForget);
   if (memForget && !/行程|會議|会议|聚餐|開會|开会/.test(s)) { out.intent = 'memory_forget'; out.memText = (memForget[1] + ' ' + memForget[2]).trim(); return out; }
+  // 「以後早上和晚上關心我」「改成中午問候我」：設定喜歡被關心的時段（「提醒我」是行程，不算）
+  if (/(關心|关心|問候|问候)我|來找我|来找我|找我聊天|被關心|被关心|被問候/.test(s) && !RX.addVerb.test(s)) {
+    const slots = parseCareSlots(s);
+    if (slots) { out.intent = 'care_times'; out.slots = slots; return out; }
+  }
   if (RX.unmute.test(s)) { out.intent = 'unmute'; return out; }
   if (RX.dndOff.test(s)) { out.intent = 'dnd_off'; return out; }
   if (RX.mute.test(s)) { out.intent = 'mute'; return out; }
   if (RX.dndOn.test(s)) { out.intent = 'dnd_on'; return out; }
+  // 一句話裡有好幾天要取消，或是取消之後又要登記：一次列出、一次確認
+  if (s.match(DEL_WORDS) && !RX.memForget.test(s)) {
+    const ops = parseOps(rawText, now);
+    if (ops) { out.intent = 'calendar_batch'; out.ops = ops.ops; return out; }
+  }
   if (RX.update.test(s)) {
     out.intent = 'calendar_update';
     // 「把 X 改到 Y」：改到後面的日期時間是新值，前面是要找的行程
@@ -306,7 +528,11 @@ export function classify(rawText, ctx = {}) {
     if (nd?.error) out.issues.push(nd.error);
     const od = parseDate(before || '', now);
     out.date = od?.date || null;
-    out.title = extractTitle(before.replace(/^(把|將|将)/, ''), [od?.match, parseTime(before || '')?.match]);
+    out.refers = !!before.match(REFER);
+    out.title = extractTitle(before.replace(/^(把|將|将)/, '').replace(REFER, ' ').replace(/(所有|全部)/g, ''), [od?.match, parseTime(before || '')?.match]);
+    // 「改到後天改到大後天」：以最後說的為準
+    const lastTo = after.split(RX.update).pop();
+    if (lastTo && lastTo !== after) { const ld = parseDate(lastTo, now), lt = parseTime(lastTo); if (ld?.date) out.newDate = ld.date; if (lt?.time) out.newTime = lt.time; }
     return out;
   }
   // 「把〈行程〉〈動詞〉〈新時間〉」句型：語音辨識常把「改到／延到」聽成同音或近音字（改道、引導…），
@@ -321,10 +547,11 @@ export function classify(rawText, ctx = {}) {
   }
   if (RX.delete.test(s)) {
     out.intent = 'calendar_delete';
-    out.title = extractTitle(s.replace(RX.delete, ' ').replace(/^(把|將|将)/, ''), [datePart, timePart]);
+    out.refers = !!s.match(REFER);
+    out.title = extractTitle(s.replace(RX.delete, ' ').replace(/^(把|將|将)/, '').replace(REFER, ' ').replace(/(所有|全部)/g, ''), [datePart, timePart]);
     return out;
   }
-  const hasWhen = !!(out.date || out.time || d?.error || t?.error);
+  const hasWhen = !!(out.date || out.time || d?.error || t?.error || /今明|明後|明后/.test(s));   // 「今明兩天」「明後天」也算有日期
   const explicitAdd = RX.addVerb.test(s);
   if (!explicitAdd && RX.weather.test(s)) { out.intent = 'outside_info'; return out; }
   // 「星球上有哪些動物」這類問居民／星球的句子沒有日期，不是查行程
@@ -346,6 +573,10 @@ export function classify(rawText, ctx = {}) {
   const loose = hasWhen && !question && !otherTopic && extractTitle(s, [datePart, timePart]).length >= 2;
   const whenOnly = out.date && out.time && !question && !extractTitle(s, [datePart, timePart]);   // 只說了日期時間：要新增，再補問標題
   if (explicitAdd || RX.add.test(s) || (hasWhen && RX.eventNoun.test(s) && !question) || loose || whenOnly) {
+    // 一句話裡有好幾天或好幾個行程：一次列出來、一次確認
+    const batch = question ? null : parseBatch(rawText, now);
+    if (batch?.tooMany) { out.intent = 'calendar_add_batch'; out.events = []; out.tooMany = true; return out; }
+    if (batch) { out.intent = 'calendar_add_batch'; out.events = batch.events; out.notes = batch.notes; return out; }
     out.intent = 'calendar_add';
     out.looseAdd = !explicitAdd && !RX.add.test(s) && !RX.eventNoun.test(s) && !whenOnly;   // 只靠「有日期＋其他字」判斷
     out.title = extractTitle(s, [datePart, timePart]);

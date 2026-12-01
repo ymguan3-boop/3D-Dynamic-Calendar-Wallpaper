@@ -115,6 +115,14 @@
   .cal-ev{font-size:clamp(8px,.56vw,12px);line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
     padding:.1vh .25vw;border-radius:.3vw;background:rgba(255,255,255,.07);border-left:.18vw solid var(--c,#f5cf47)}
   .cal-more{padding:0 .25vw;font-size:clamp(8px,.52vw,11px);color:var(--ui-dim)}
+  #careNote{position:fixed;z-index:6;max-width:min(320px,70vw);padding:10px 14px;border-radius:16px;background:#fffaf0f2;color:#5a3b2e;
+    font:600 15px/1.5 "Microsoft JhengHei UI","Noto Sans TC",sans-serif;box-shadow:0 6px 22px #0005;border:2px solid #f2c46d;
+    transform:translate(-50%,-100%);pointer-events:none;opacity:0;transition:opacity .35s;cursor:pointer;padding-right:34px}
+  #careNote.show{opacity:1;pointer-events:auto}
+  #careNote .x{position:absolute;top:6px;right:8px;width:20px;height:20px;border-radius:50%;background:#f2c46d;color:#fff;font:700 13px/20px sans-serif;text-align:center}
+  #careNote small{display:block;margin-top:4px;font-size:11.5px;font-weight:400;color:#9a7a66}
+  #careNote::after{content:"";position:absolute;left:50%;bottom:-9px;margin-left:-8px;border:8px solid transparent;border-top-color:#f2c46d;border-bottom:0}
+  #careNote b{color:#b4572f}
   #calDetails{position:fixed;z-index:5;box-sizing:border-box;width:max-content;min-width:min(220px,calc(100vw - 16px));
     max-width:min(360px,calc(100vw - 16px));padding:12px 14px;border:1px solid rgba(255,240,200,.28);
     border-radius:12px;background:#191a30;color:var(--ui-text);box-shadow:0 8px 24px #0008;pointer-events:none}
@@ -147,6 +155,7 @@
 <script type="text/plain" id="rig-src">/*RIG_SRC*/</script>
 <script type="text/plain" id="glb-src">/*GLB_B64*/</script>
 <script type="text/plain" id="cart-src">/*CART_B64*/</script>
+<script>/*CARE_SRC*/</script>
 <script type="text/plain" id="expression-src">/*EXPRESSION_B64*/</script>
 <!-- 開發版（未內嵌時）用的模組對應 -->
 <script type="importmap">
@@ -157,6 +166,7 @@
 <body>
 <div id="err">星球載入失敗（three.js 未能載入）</div>
 <div id="credit">創作人 官毅明</div>
+<div id="careNote" role="status" aria-live="polite"></div>
 <div id="cal" aria-label="月曆">
   <div class="cal-head">
     <div class="cal-m" id="calM"></div>
@@ -2328,19 +2338,39 @@ function hitsPrincess(x, y) {
   const surface = ray.intersectObject(ground, false)[0];
   return !surface || hit.distance < surface.distance;
 }
-function princessButtonAt(point) {
-  if (calTargetAt(point) !== renderer.domElement || !hitsPrincess(point[0], point[1])) return null;
+// 小公主在畫面上只有幾十個像素，只算模型表面很難對準：改用她周圍的方框再往外多留一點（約 14 像素）
+const PRINCESS_PAD = 14;
+function princessBox() {
+  if (!prince.model) return null;
   let left = 1, top = 1, right = 0, bottom = 0;
   for (const x of [-.23,.23]) for (const y of [0,.86]) for (const z of [-.27,.27]) {
     projection.set(x, y, z).applyMatrix4(prince.g.matrixWorld).project(camera);
+    if (projection.z > 1) return null;                       // 在相機後面
     const screenX = (projection.x + 1) / 2, screenY = (1 - projection.y) / 2;
     left = Math.min(left, screenX); top = Math.min(top, screenY);
     right = Math.max(right, screenX); bottom = Math.max(bottom, screenY);
   }
-  return [left,top,right,bottom].map(value => Math.round(clamp(value,0,1) * 10000)).join(',');
+  // 星球轉到她被擋住時不算（看她身體中間有沒有被地面擋住）
+  projection.set(0, .45, 0).applyMatrix4(prince.g.matrixWorld);
+  const center = projection.clone().project(camera);
+  pointRay((center.x + 1) / 2, (1 - center.y) / 2);
+  const ground0 = ray.intersectObject(ground, false)[0];
+  if (ground0 && ground0.distance < ray.ray.origin.distanceTo(projection) - .05) return null;
+  const px = PRINCESS_PAD / Math.max(1, innerWidth), py = PRINCESS_PAD / Math.max(1, innerHeight);
+  return [clamp(left - px, 0, 1), clamp(top - py, 0, 1), clamp(right + px, 0, 1), clamp(bottom + py, 0, 1)];
+}
+function nearPrincess(x, y) {
+  const b = princessBox();
+  return !!b && x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+}
+function princessButtonAt(point) {
+  if (calTargetAt(point) !== renderer.domElement) return null;
+  const b = princessBox();
+  if (!b || !(point[0] >= b[0] && point[0] <= b[2] && point[1] >= b[1] && point[1] <= b[3])) return null;
+  return b.map(value => Math.round(value * 10000)).join(',');
 }
 function hitPlanet(x, y) {
-  if (hitsPrincess(x, y)) {
+  if (nearPrincess(x, y)) {
     if (desktopToken) fetch('/ai/open-chat', {
       method: 'POST',
       headers: { 'Content-Type':'application/json','X-Planet-Session':PLANET_SESSION },
@@ -2359,9 +2389,12 @@ function hitPlanet(x, y) {
   else if (c.kind === 'fly') { c.swirl = 2; bubble(c.g, '✨', c.bh, .2); }
   else { releaseTarget(c); c.mode = 'play'; c.timer = 1.6; bubble(c.g, c.type === 'snake' ? '…' : '💕', c.bh); }
 }
+// 滑鼠移到小公主身上：電話游標（桌布模式由安裝程式的 iconsphone.cur 負責）
+const PHONE_PNG = '/*PHONE_CURSOR*/';
+const PHONE_CURSOR = PHONE_PNG.startsWith('data:') ? `url('${PHONE_PNG}') 3 3, pointer` : 'pointer';
 renderer.domElement.addEventListener('pointermove', e => {
   if (!desktopToken) renderer.domElement.style.cursor =
-    hitsPrincess(e.clientX / innerWidth, e.clientY / innerHeight) ? 'pointer' : '';
+    nearPrincess(e.clientX / innerWidth, e.clientY / innerHeight) ? PHONE_CURSOR : '';
 });
 renderer.domElement.addEventListener("pointerdown", e => { if (!desktopToken && e.button === 0) hitPlanet(e.clientX / innerWidth, e.clientY / innerHeight); });
 
@@ -2489,13 +2522,19 @@ addEventListener('pagehide', () => { save(); pushData(true); });
 const CMD_KEY = 'planet-wallpaper-cmds';
 function runCmd(c) {
   if (!c) return;
-  if (['cal-add', 'cal-update', 'cal-remove', 'cal-view'].includes(c.a)) {
+  if (['cal-add', 'cal-update', 'cal-remove', 'cal-view', 'cal-batch'].includes(c.a)) {
     const calendar = loadCal();
     // 小公主的變更已由本機服務驗證並經使用者確認；行事曆在確認後又被改過就不套用（服務端也會擋）
     if (c.ai && c.rev !== calendar.rev) { console.warn('行事曆已變更，略過這次小公主的修改'); return; }
-    if (c.a === 'cal-add' && c.v && !calendar.events.some(event => event.id === c.v.id)) calendar.events.push(c.v);
+    if (c.a === 'cal-add' && c.v) for (const v of [].concat(c.v)) if (v && v.id && !calendar.events.some(event => event.id === v.id)) calendar.events.push(v);
     if (c.a === 'cal-update' && c.v) calendar.events = calendar.events.map(event => event.id === c.v.id ? { ...event, ...c.v } : event);
     if (c.a === 'cal-remove') calendar.events = calendar.events.filter(event => event.id !== c.v);
+    // 一句話裡的取消＋登記：全部一起套用
+    if (c.a === 'cal-batch' && Array.isArray(c.v)) for (const o of c.v) {
+      if (o?.op === 'delete' && o.v?.id) calendar.events = calendar.events.filter(event => event.id !== o.v.id);
+      if (o?.op === 'update' && o.v?.id) calendar.events = calendar.events.map(event => event.id === o.v.id ? { ...event, ...o.v } : event);
+      if (o?.op === 'add' && o.v?.id && !calendar.events.some(event => event.id === o.v.id)) calendar.events.push(o.v);
+    }
     if (c.a === 'cal-view' && c.v) calendar.view = c.v;
     saveCal(calendar);
     pushData(false);
@@ -2720,6 +2759,7 @@ if (desktopToken) {
       if (performance.now() - localMoveAt > 1500) hoverCalTrigger(calTargetAt(point)?.closest('.cal-trigger') || null);
       if (lastClick !== undefined && serial !== lastClick && click) {
         const target = calTargetAt(click);
+        if (target?.closest?.('#careNote')) { hideCare(); lastClick = serial; setTimeout(pollDesktopPointer, 65); return; }
         activateCalTarget(target);
         if (target === renderer.domElement) hitPlanet(click[0],click[1]);
       }
@@ -2806,6 +2846,7 @@ if (desktopToken) {
       const f = await r.json();
       if (f.maskTitles !== maskTitles) { maskTitles = !!f.maskTitles; renderCal(true); }
       prince.onPhone = !!f.onPhone;
+      if (f.care) careCfg = { ...f.care, maskTitles, onPhone: prince.onPhone };
       const sp = f.speech;
       if (!sp || typeof sp.seq !== 'number' || Date.now() - sp.at > 60000) return;
       // 對話狀態：聆聽時好奇地看著、思考時眼睛亮亮的（每台螢幕各自播放動作，聲音只在對話視窗播一次）
@@ -2833,6 +2874,41 @@ if (desktopToken) {
   }
   setInterval(pollFeed, 350);
 }
+
+/* ---------- 定時關心與行程提醒（設定來自本機服務；排程邏輯在 ai/care-schedule.cjs） ---------- */
+let careCfg = null, careUntil = 0;
+const careNote = document.getElementById('careNote');
+const CARE_KEY = 'planet-wallpaper-care';
+const care = window.PrincessCare ? window.PrincessCare.createCare((() => { try { return JSON.parse(localStorage.getItem(CARE_KEY) || '{}'); } catch { return {}; } })()) : null;
+function showCare(msg) {
+  careNote.textContent = '';
+  const who = document.createElement('b'); who.textContent = msg.kind === 'remind' ? '⏰ 小公主提醒：' : '💌 小公主：';
+  const x = document.createElement('span'); x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-hidden', 'true');
+  const hint = document.createElement('small'); hint.textContent = msg.kind === 'remind' ? '點一下關閉' : '點一下關閉・點小公主可以跟她聊天';
+  careNote.append(x, who, document.createTextNode(msg.text), hint);
+  careNote.setAttribute('aria-label', '關閉小公主的' + (msg.kind === 'remind' ? '提醒' : '關心'));
+  careNote.classList.add('show');
+  careUntil = Date.now() + (msg.kind === 'remind' ? 120e3 : 45e3);   // 提醒留 2 分鐘、關心留 45 秒
+  princeDo(msg.gesture || 'wave', 2.6); if (prince.model) prince.model.express(msg.emotion || 'happy', 3);
+  princeSay(msg.kind === 'remind' ? '⏰' : '💕');
+}
+// 點泡泡（含右上角的 ×）就關閉：桌布模式由桌面點擊轉送，瀏覽器模式直接點
+function hideCare() { careNote.classList.remove('show'); careUntil = 0; }
+careNote.addEventListener('click', e => { e.stopPropagation(); hideCare(); });
+function placeCareNote() {
+  if (!careNote.classList.contains('show')) return;
+  if (Date.now() > careUntil) { careNote.classList.remove('show'); return; }
+  projection.set(0, 1.05, 0).applyMatrix4(prince.g.matrixWorld).project(camera);
+  const x = (projection.x + 1) / 2 * innerWidth, y = (1 - projection.y) / 2 * innerHeight;
+  careNote.style.left = Math.max(170, Math.min(innerWidth - 170, x)) + 'px';
+  careNote.style.top = Math.max(90, y - 8) + 'px';
+}
+if (care) setInterval(() => {
+  if (!careCfg) return;
+  const msgs = care.tick(careCfg, loadCal().events, new Date());
+  if (msgs.length) showCare(msgs[0]);
+  if (!MIRROR) try { localStorage.setItem(CARE_KEY, JSON.stringify(care.state())); } catch {}
+}, 2000);
 
 /* ---------- 面板分頁：星球居民 / 行事曆 ---------- */
 panel.querySelectorAll('.tab').forEach(b => b.onclick = () => {
@@ -2924,6 +3000,7 @@ let last = performance.now(), time = 0;
 const CLOSE = new URLSearchParams(location.search).has('close');   // 近拍檢視：index.html?close
 function frame(now) {
   requestAnimationFrame(frame);
+  placeCareNote();
   const dt = Math.min(.05, (now - last) / 1000); last = now; time += dt;
   idleT += dt; if (idleT > 4 && !ui.matches(':hover')) ui.classList.add('dim');
 
