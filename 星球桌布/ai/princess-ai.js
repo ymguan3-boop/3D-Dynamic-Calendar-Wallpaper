@@ -511,7 +511,13 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
       case 'unmute': muted = false; return R('我又可以說話囉！', 'happy', { muted: false });
       case 'dnd_on': dnd = true; return R('好，我不會主動打擾你，有事再叫我。', 'shy', { dnd: true });
       case 'dnd_off': dnd = false; return R('勿擾已經關掉了，我會偶爾跟你打招呼喔。', 'happy', { dnd: false });
-      case 'feeling': return R(pick(['我今天很好！看到你來就更開心了。辛苦了，要不要喝口水休息一下？', '累了就休息一下吧，星球上的玫瑰也在陪你喔。'], random) + groqHint(m), 'shy');
+      case 'feeling': if (p.share) {
+        // 他在分享自己的心情或今天的事：先回應他的感受，再好奇地多問一句
+        const down = /不好|不太好|累|忙|煩|烦|難過|难过|傷心|伤心|生氣|生气|好氣|緊張|紧张|害怕|擔心|担心|焦慮|无聊|無聊|孤單|寂寞|想哭|罵|骂|念|唸|兇|凶|不想|加班|糟糕|倒楣|倒霉|好冷|好熱|好餓|好睏|好想睡/.test(text);
+        return R(down ? pick(['聽起來今天辛苦了……抱一個！發生什麼事了？想跟我說說嗎？', '辛苦你了，先深呼吸一下好不好？我在這裡聽你說喔，是什麼事讓你不開心呢？'], random)
+                      : pick(['真的嗎！聽起來很棒耶～快跟我多說一點，是什麼讓你這麼開心？', '哇，我也替你開心！然後呢然後呢？'], random), down ? 'sad' : 'happy');
+      }
+        return R(pick(['我今天很好！看到你來就更開心了。辛苦了，要不要喝口水休息一下？', '累了就休息一下吧，星球上的玫瑰也在陪你喔。'], random) + groqHint(m), 'shy');
       case 'story': return R(pick(STORIES.slice(0, STORY_UNLOCK[familiarity]), random) + groqHint(m), 'star', { gesture: 'stars' });
       case 'praise': return R(pick(['被你這樣說，我會害羞啦……', '嘿嘿，謝謝你！'], random) + groqHint(m), 'shy');
       case 'outside_info': return R('我現在是離線模式，看不到天氣和新聞耶。到管理視窗的「對話」開啟 Groq AI，我就可以幫你上網查囉！行程的事現在就能幫你看喔。', 'sad');

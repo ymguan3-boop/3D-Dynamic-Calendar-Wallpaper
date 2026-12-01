@@ -57,6 +57,19 @@ test('Groq 模式不限話題：請她做事時，就算有日期也交給 Groq�
   // 明確的行程動作仍在本機處理
   for (const t of ['幫我登記星期六家庭出遊', '取消明天的會議', '明天有什麼行程', '提醒我明天下午寫報告']) assert.equal(route(t), false, t);
 });
+test('分享心情或今天的事是聊天，不會被當成要登記的行程', async () => {
+  const chatty = ['我今天過得不太好', '今天好開心', '我今天被老闆罵了', '今天工作好多', '我今天吃了牛肉麵', '昨天去看電影很好看', '明天要放假了好開心',
+    '我明天要去台北開會好緊張', '我今天很忙', '今天加班到很晚', '明天不想上班'];
+  for (const t of chatty) { const p = classify(t, { now: NOW }); assert.equal(p.intent, 'feeling', t); assert.equal(route(t), true, t); }
+  // 有說要記、或是單純講安排，仍照行程處理
+  for (const t of ['幫我登記明天去吃喜酒好開心', '提醒我明天下午去看牙醫', '明天下午三點開會', '我明天下午要去看牙醫'])
+    assert.match(classify(t, { now: NOW }).intent, /^calendar_add/, t);
+  // 離線時也不會跳出確認，而是先回應他的心情
+  const a = createPrincessAI({ now: () => NOW, random: () => 0, api: { calendar: async () => ({ events: [], rev: 1 }), state: async () => ({ residents: {}, total: 0 }), mode: async () => ({ mode: 'official' }) } });
+  const r = await a.handle('我今天過得不太好');
+  assert.equal(r.confirm, undefined);
+  assert.match(r.reply, /辛苦/);
+});
 test('請她做事的句子不先送去整理行程，直接聊天；長問題不截斷', async () => {
   const log = [], parsed = [];
   const a = createPrincessAI({
