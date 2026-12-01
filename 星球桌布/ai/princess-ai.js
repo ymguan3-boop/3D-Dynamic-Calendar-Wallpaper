@@ -37,13 +37,23 @@ export function goesToCloud(p, text) {
     default: return false;
   }
 }
-// 雲端回覆要唸出來：拿掉標籤、引用記號、網址、排版符號與表情符號
+// 雲端回覆：拿掉標籤、引用記號、排版符號與表情符號；網址保留（對話視窗會變成可點的連結，唸的時候跳過）
+export const URL_RX = /https?:\/\/[^\s<>"'（）()「」【】\[\]，。、；！？]+/g;
+const trimUrl = u => u.replace(/[.,;:!?'"）)]+$/, '');
 export function cleanReply(text) {
+  const urls = [];
+  const keep = u => { const t = trimUrl(u); urls.push(t); return '\u0001' + (urls.length - 1) + '\u0002' + u.slice(t.length); };
   return String(text || '')
-    .replace(/<[^>]*>/g, '').replace(/【[^】]*】|\[\d+\]/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, '')
+    .replace(/<[^>]*>/g, '').replace(/【[^】]*】|\[\d+\]/g, '')
+    .replace(/\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, (m, label, u) => (label.trim() ? label.trim() + ' ' : '') + keep(u))   // [名稱](網址) → 名稱 網址
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(URL_RX, keep)
     .replace(/[*#|>_~\x60]+/g, '').replace(/\p{Extended_Pictographic}/gu, '')
-    .replace(/[\u0000-\u0008\u000b-\u001f]/g, '').replace(/[ \t]*\n\s*/g, '\n').replace(/^[ \t]*[-•‧·]\s+/gm, '').trim().slice(0, 3000);
+    .replace(/[\u0000\u0003-\u0008\u000b-\u001f]/g, '')    // \u0001 \u0002 是上面暫存網址的記號
+    .replace(/[ \t]*\n\s*/g, '\n').replace(/^[ \t]*[-•‧·]\s+/gm, '')
+    .replace(/\u0001(\d+)\u0002/g, (m, i) => urls[+i]).trim().slice(0, 3000);
 }
+// 唸出來的文字：網址不唸
+export const speakable = text => String(text || '').replace(URL_RX, '').replace(/[ \t]+\n/g, '\n').replace(/[ \t]{2,}/g, ' ').trim();
 const SPECIES = { fox: '狐狸', sheep: '綿羊', rabbit: '兔子', snake: '小蛇', bird: '小鳥', butterfly: '蝴蝶',
   unicorn: '獨角獸', frog: '青蛙', swan: '天鵝', dragon: '小龍', turtle: '海龜', crab: '螃蟹', dolphin: '海豚', parrot: '鸚鵡', elf: '小精靈', reindeer: '麋鹿', husky: '哈士奇', penguin: '企鵝' };
 

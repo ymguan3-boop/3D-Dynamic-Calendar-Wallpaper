@@ -47,8 +47,13 @@ test('行事曆內容不會進入雲端上下文', async () => {
   assert.ok(!JSON.stringify(log).includes('機密會議'));
   assert.ok(!JSON.stringify(log).includes('開會'));
 });
-test('雲端回覆清掉引用記號、網址、表情符號與條列符號，保留分段', () => {
-  assert.equal(cleanReply('**晴天**【2†L6-L10】喔 [氣象署](https://a.b) 😊\n- 明天見'), '晴天喔 氣象署\n明天見');
+test('雲端回覆清掉引用記號、表情符號與條列符號，保留分段與網址；唸的時候跳過網址', async () => {
+  const { speakable } = await import('../../ai/princess-ai.js');
+  assert.equal(cleanReply('**晴天**【2†L6-L10】喔 [氣象署](https://a.b) 😊\n- 明天見'), '晴天喔 氣象署 https://a.b\n明天見');
+  // 網址裡的底線、波浪號、井字號不能被當成排版符號刪掉；句尾標點不算網址
+  assert.equal(cleanReply('- [官方預告](https://www.youtube.com/watch?v=ab_c~1#t=3)\nMarvel：https://www.marvel.com/movies/avengers_doomsday。'),
+    '官方預告 https://www.youtube.com/watch?v=ab_c~1#t=3\nMarvel：https://www.marvel.com/movies/avengers_doomsday。');
+  assert.equal(speakable('官方預告 https://youtu.be/x_1 很好看。'), '官方預告 很好看。');
   assert.equal(cleanReply('第一段\n\n\n第二段'), '第一段\n第二段');
 });
 test('Groq 模式不限話題：請她做事時，就算有日期也交給 Groq，不當成行程', () => {
