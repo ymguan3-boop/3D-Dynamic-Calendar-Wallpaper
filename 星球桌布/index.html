@@ -1475,6 +1475,16 @@ function buildCny(T) {
     const im = new THREE.InstancedMesh(geo, faceM, f.list.length), c = new THREE.Color(); im.count = f.list.length;
     f.list.forEach((m, i) => { im.setMatrixAt(i, m); im.setColorAt(i, c.set(f.tint[i])); }); im.castShadow = true; im.receiveShadow = true; g.add(im);
   }
+  // 店屋的立體細節：屋簷線腳、巴洛克山牆與頂端寶瓶、門口的紅燈籠與直式招牌
+  const parapet = (() => { const s = new THREE.Shape(); s.moveTo(-.15, 0); s.lineTo(.15, 0); s.lineTo(.15, .03); s.quadraticCurveTo(.1, .03, .07, .05); s.quadraticCurveTo(.035, .085, 0, .085); s.quadraticCurveTo(-.035, .085, -.07, .05); s.quadraticCurveTo(-.1, .03, -.15, .03); s.closePath(); return new THREE.ExtrudeGeometry(s, { depth: .014, bevelEnabled: true, bevelThickness: .003, bevelSize: .003, bevelSegments: 1 }); })();
+  const creamM = M(0xf4ead8, { roughness: .8 }), shopLan = new THREE.MeshStandardMaterial({ color: 0xe8263a, emissive: 0xd01a2a, emissiveIntensity: .8, roughness: .5 });
+  instParts(g, bodies, [
+    { geo: new THREE.BoxGeometry(.31, .01, .012), mat: creamM, local: Lm(0, .29, .068) },
+    { geo: parapet, mat: creamM, local: Lm(0, .292, .05) },
+    { geo: new THREE.CylinderGeometry(.007, .01, .028, 8), mat: creamM, each: [Lm(-.145, .31, .06), Lm(.145, .31, .06)] },
+    { geo: new THREE.SphereGeometry(.011, 8, 6), mat: M(0xe2b13c, { metalness: .6, roughness: .3 }), each: [Lm(-.145, .33, .06), Lm(.145, .33, .06), Lm(0, .38, .058)] },
+    { geo: new THREE.SphereGeometry(.016, 10, 8), mat: shopLan, each: [Lm(-.09, .17, .082, 1, .85, 1), Lm(.09, .17, .082, 1, .85, 1)], shadow: false },
+    { geo: new THREE.BoxGeometry(.022, .07, .006), mat: M(0xc8202f), local: Lm(.142, .13, .078) }]);
   // —— 夜市攤車：只放 5 台，穿插在店屋旁的空位，面向步道（步道上不放） ——
   const stallSpots = [];
   for (const gp of [...gaps].sort(() => Math.random() - .5)) {
@@ -1493,12 +1503,65 @@ function buildCny(T) {
   for (const gp of gaps) if (!gp.stall && Math.random() < .75) addTree(ringPt(street, gp.th, gp.side * (street.w + .03)), ringTan(street, gp.th), rand(.8, 1.3));
   // 依序擺放、不重疊：每放一個就記下佔用的範圍
   const placeSeq = (n, ok, r, put) => { for (let i = 0; i < n; i++) for (let k = 0; k < 200; k++) { const d = randUnit(), s = rand(.7, 1.3); if (ok(d) && freeOf(obst, d, r * s + .04)) { obst.push({ dir: d, r: r * s }); put(d, s); break; } } };
-  // —— 民家：透天厝與平房，牆色、屋頂顏色、大小都不同，彼此不重疊 ——
-  const houseBases = [], wallC = [], roofC = [];
-  placeSeq(26, d => offRoads(d, .1) && angTo(d, UP) > .38 && angTo(d, CNY_101) > .3, .13, (d, s) => {
-    houseBases.push(at(d, randUnit(), -.012, s, s * rand(.8, 1.5)));
-    wallC.push(pick(['#f6efe3', '#e8f0f6', '#fde6e1', '#e5f2e2', '#f7ecc9', '#e9e2f5', '#d9d3c7'])); roofC.push(pick(['#b5523f', '#7a8a99', '#4f6d8f', '#9a5a3c', '#5f7a52']));
+  // —— 童話鄉村風民家：三種小屋（尖頂木樑屋、圓塔屋、兩層樓老虎窗屋），石頭地基、拱門、百葉窗、花台、煙囪 ——
+  const arch = (w, h) => { const s = new THREE.Shape(); s.moveTo(-w / 2, 0); s.lineTo(w / 2, 0); s.lineTo(w / 2, h - w / 2); s.absarc(0, h - w / 2, w / 2, 0, Math.PI, false); s.closePath(); return new THREE.ExtrudeGeometry(s, { depth: .008, bevelEnabled: false }); };
+  const gableGeo = (w, h, d) => { const s = new THREE.Shape(); s.moveTo(-w / 2, 0); s.lineTo(w / 2, 0); s.lineTo(0, h); s.closePath(); const gg = new THREE.ExtrudeGeometry(s, { depth: d, bevelEnabled: true, bevelThickness: .006, bevelSize: .006, bevelSegments: 2 }); gg.translate(0, 0, -d / 2); return gg; };
+  const stoneM = M(0xa9a39a, { roughness: .95 }), beamM = M(0x6b4a32, { roughness: .8 }), doorM = M(0x8a5a36, { roughness: .7 }), frameW = M(0xfffaf0),
+    glassH = new THREE.MeshStandardMaterial({ color: 0xffe6a8, emissive: 0xffc870, emissiveIntensity: .5, roughness: .3 }), brickM = M(0xa8553f), knobM = M(0xf0c040, { metalness: .6 });
+  const flowerCols = ['#ff7a9a', '#ffd23a', '#ff5a5a', '#c48aff', '#ffffff'];
+  const variants = [[], [], []], vWall = [[], [], []], vRoof = [[], [], []], vTrim = [[], [], []];
+  placeSeq(24, d => offRoads(d, .1) && angTo(d, UP) > .42 && angTo(d, CNY_101) > .3, .14, (d, s) => {
+    const v = Math.floor(Math.random() * 3);
+    variants[v].push(at(d, randUnit(), -.012, s * 1.05));
+    vWall[v].push(pick(['#fff3dc', '#ffe1e6', '#e3f4e6', '#e2eefb', '#fff0b8', '#efe4ff', '#f7e2cc']));
+    vRoof[v].push(pick(['#d9534a', '#e0794f', '#3f8f9a', '#4f6db0', '#8a5a9e', '#6a9a4a', '#c0573f']));
+    vTrim[v].push(pick(['#5aa9e6', '#e8738f', '#3fae7a', '#f2a33a', '#8a6ad6']));
   });
+  const win = (x, y, z, ry = 0) => [Lm(x, y, z, 1, 1, 1, 0, ry, 0)];
+  // A：尖頂木樑小屋
+  instParts(g, variants[0], [
+    { geo: new THREE.BoxGeometry(.2, .03, .17), mat: stoneM, local: Lm(0, .015, 0) },
+    { geo: new THREE.BoxGeometry(.18, .13, .15), mat: M(0xffffff, { roughness: .85 }), local: Lm(0, .095, 0), color: b => vWall[0][b] },
+    { geo: new THREE.BoxGeometry(.184, .01, .154), mat: beamM, each: [Lm(0, .1, 0), Lm(0, .158, 0)] },
+    { geo: new THREE.BoxGeometry(.012, .13, .012), mat: beamM, each: [Lm(-.09, .095, .075), Lm(.09, .095, .075), Lm(-.09, .095, -.075), Lm(.09, .095, -.075)] },
+    { geo: gableGeo(.25, .15, .19), mat: M(0xffffff, { roughness: .7 }), local: Lm(0, .16, 0), color: b => vRoof[0][b] },
+    { geo: new THREE.BoxGeometry(.03, .09, .03), mat: brickM, local: Lm(.05, .27, -.04) },
+    { geo: new THREE.BoxGeometry(.04, .012, .04), mat: stoneM, local: Lm(.05, .32, -.04) },
+    { geo: arch(.04, .075), mat: doorM, local: Lm(0, .03, .075) },
+    { geo: new THREE.SphereGeometry(.004, 6, 5), mat: knobM, local: Lm(.012, .065, .085), shadow: false },
+    { geo: new THREE.BoxGeometry(.034, .032, .006), mat: glassH, each: [...win(-.055, .115, .076), ...win(.055, .115, .076)], shadow: false },
+    { geo: new THREE.BoxGeometry(.04, .006, .008), mat: frameW, each: [Lm(-.055, .099, .078), Lm(.055, .099, .078), Lm(-.055, .132, .078), Lm(.055, .132, .078)], shadow: false },
+    { geo: new THREE.BoxGeometry(.012, .034, .004), mat: M(0xffffff), each: [Lm(-.08, .115, .078), Lm(-.03, .115, .078), Lm(.03, .115, .078), Lm(.08, .115, .078)], color: b => vTrim[0][b], shadow: false },
+    { geo: new THREE.BoxGeometry(.04, .01, .014), mat: beamM, each: [Lm(-.055, .093, .083), Lm(.055, .093, .083)], shadow: false },
+    { geo: new THREE.SphereGeometry(.007, 6, 5), mat: M(0xffffff), each: [Lm(-.065, .1, .085), Lm(-.055, .101, .087), Lm(-.045, .1, .085), Lm(.045, .1, .085), Lm(.055, .101, .087), Lm(.065, .1, .085)], color: (b, i) => flowerCols[(b + i) % flowerCols.length], shadow: false },
+    { geo: new THREE.TorusGeometry(.016, .004, 6, 16), mat: frameW, local: Lm(0, .21, .098), shadow: false },
+    { geo: new THREE.CircleGeometry(.014, 14), mat: glassH, local: Lm(0, .21, .0985), shadow: false }]);
+  // B：圓塔屋
+  instParts(g, variants[1], [
+    { geo: new THREE.CylinderGeometry(.095, .1, .03, 18), mat: stoneM, local: Lm(0, .015, 0) },
+    { geo: new THREE.CylinderGeometry(.08, .085, .17, 18), mat: M(0xffffff, { roughness: .85 }), local: Lm(0, .115, 0), color: b => vWall[1][b] },
+    { geo: new THREE.ConeGeometry(.115, .2, 18), mat: M(0xffffff, { roughness: .7 }), local: Lm(0, .3, 0), color: b => vRoof[1][b] },
+    { geo: new THREE.TorusGeometry(.105, .008, 6, 24), mat: beamM, local: Lm(0, .2, 0, 1, 1, 1, Math.PI / 2, 0, 0) },
+    { geo: new THREE.SphereGeometry(.012, 8, 6), mat: knobM, local: Lm(0, .405, 0) },
+    { geo: arch(.042, .08), mat: doorM, local: Lm(0, .03, .081) },
+    { geo: arch(.03, .04), mat: glassH, each: [Lm(-.06, .12, .056, 1, 1, 1, 0, -.75, 0), Lm(.06, .12, .056, 1, 1, 1, 0, .75, 0), Lm(0, .14, -.084, 1, 1, 1, 0, Math.PI, 0)], shadow: false },
+    { geo: new THREE.BoxGeometry(.05, .01, .016), mat: beamM, each: [Lm(-.062, .116, .062, 1, 1, 1, 0, -.75, 0), Lm(.062, .116, .062, 1, 1, 1, 0, .75, 0)], shadow: false },
+    { geo: new THREE.SphereGeometry(.008, 6, 5), mat: M(0xffffff), each: [Lm(-.07, .124, .064), Lm(-.055, .124, .07), Lm(.055, .124, .07), Lm(.07, .124, .064)], color: (b, i) => flowerCols[(b + i) % flowerCols.length], shadow: false }]);
+  // C：兩層樓老虎窗屋（小陽台）
+  instParts(g, variants[2], [
+    { geo: new THREE.BoxGeometry(.19, .03, .16), mat: stoneM, local: Lm(0, .015, 0) },
+    { geo: new THREE.BoxGeometry(.17, .21, .14), mat: M(0xffffff, { roughness: .85 }), local: Lm(0, .135, 0), color: b => vWall[2][b] },
+    { geo: gableGeo(.23, .12, .18), mat: M(0xffffff, { roughness: .7 }), local: Lm(0, .24, 0), color: b => vRoof[2][b] },
+    { geo: new THREE.BoxGeometry(.05, .04, .05), mat: M(0xffffff, { roughness: .85 }), local: Lm(0, .27, .045), color: b => vWall[2][b] },
+    { geo: gableGeo(.07, .035, .06), mat: M(0xffffff, { roughness: .7 }), local: Lm(0, .29, .045), color: b => vRoof[2][b] },
+    { geo: new THREE.BoxGeometry(.026, .022, .006), mat: glassH, local: Lm(0, .27, .071), shadow: false },
+    { geo: arch(.04, .075), mat: doorM, local: Lm(-.04, .03, .07) },
+    { geo: new THREE.BoxGeometry(.032, .034, .006), mat: glassH, each: [...win(.045, .085, .071), ...win(-.045, .185, .071), ...win(.045, .185, .071)], shadow: false },
+    { geo: new THREE.BoxGeometry(.012, .036, .004), mat: M(0xffffff), each: [Lm(.02, .085, .073), Lm(.07, .085, .073), Lm(-.07, .185, .073), Lm(-.02, .185, .073), Lm(.02, .185, .073), Lm(.07, .185, .073)], color: b => vTrim[2][b], shadow: false },
+    { geo: new THREE.BoxGeometry(.15, .008, .03), mat: beamM, local: Lm(0, .158, .085) },
+    { geo: new THREE.CylinderGeometry(.002, .002, .03, 4), mat: beamM, each: [-.07, -.045, -.02, .005, .03, .055].map(x => Lm(x, .175, .098)), shadow: false },
+    { geo: new THREE.BoxGeometry(.15, .005, .004), mat: beamM, local: Lm(0, .19, .098), shadow: false },
+    { geo: new THREE.BoxGeometry(.03, .1, .03), mat: brickM, local: Lm(-.05, .32, -.04) }]);
   placeSeq(34, d => offRoads(d, .06) && angTo(d, UP) > .36, .07, (d, s) => addTree(d, randUnit(), s * rand(.8, 1.3)));
   instParts(g, trees.round, [
     { geo: new THREE.CylinderGeometry(.012, .018, .16, 6), mat: M(0x7a5236), local: Lm(0, .08, 0) },
@@ -1510,15 +1573,6 @@ function buildCny(T) {
   instParts(g, trees.pine, [
     { geo: new THREE.CylinderGeometry(.011, .016, .1, 6), mat: M(0x6b4a32), local: Lm(0, .05, 0) },
     { geo: new THREE.ConeGeometry(.09, .12, 8), mat: M(0xffffff, { roughness: .9 }), each: [Lm(0, .13, 0), Lm(0, .2, 0, .78), Lm(0, .26, 0, .55)], color: b => new THREE.Color(tcol.pine[b]).offsetHSL(0, 0, -.04) }]);
-  const gable = new THREE.Shape(); gable.moveTo(-.1, 0); gable.lineTo(.1, 0); gable.lineTo(0, .075); gable.closePath();
-  const roofGeo = new THREE.ExtrudeGeometry(gable, { depth: .16, bevelEnabled: false }); roofGeo.translate(0, 0, -.08);
-  const winM = new THREE.MeshStandardMaterial({ color: 0xfff2c8, emissive: 0xffc870, emissiveIntensity: .45 });
-  instParts(g, houseBases, [
-    { geo: new THREE.BoxGeometry(.16, .13, .14), mat: M(0xffffff, { roughness: .85 }), local: Lm(0, .065, 0), color: b => wallC[b] },
-    { geo: roofGeo, mat: M(0xffffff, { roughness: .7 }), local: Lm(0, .13, 0, 1.05, 1, 1.06), color: b => roofC[b] },
-    { geo: new THREE.BoxGeometry(.034, .062, .006), mat: M(0x6b4a32), local: Lm(.03, .031, .071) },
-    { geo: new THREE.BoxGeometry(.03, .028, .006), mat: winM, each: [Lm(-.042, .08, .071), Lm(.045, .095, .071), Lm(-.03, .08, -.071), Lm(.035, .08, -.071), Lm(.081, .08, 0, 1, 1, 1, 0, Math.PI / 2, 0), Lm(-.081, .08, 0, 1, 1, 1, 0, Math.PI / 2, 0)], shadow: false },
-    { geo: new THREE.BoxGeometry(.008, .05, .004), mat: M(0xd8202f), each: [Lm(.007, .035, .072), Lm(.053, .035, .072)], shadow: false }]);   // 門邊春聯
   // —— 車道：中線虛線、路口斑馬線 ——
   const dash = [], zebra = [];
   rings.forEach((rg, ri) => {
@@ -1585,7 +1639,8 @@ function loadNightMarket(g, spots) {
         const o = gl.scene, box = new THREE.Box3().setFromObject(o), k = 1 / Math.max(.01, box.max.y - box.min.y), c = box.getCenter(new THREE.Vector3());
         o.scale.setScalar(k); o.position.set(-c.x * k, -box.min.y * k, -c.z * k);
         o.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
-        const w = new THREE.Group(); w.add(o); return w;
+        const turn = new THREE.Group(); turn.rotation.y = -Math.PI / 2; turn.add(o);       // 模型的正面朝 +x，轉成朝 +z（面向道路）
+        const w = new THREE.Group(); w.add(turn); return w;
       });
       if (!models.length) return;
       const order = models.map((_, i) => i).sort(() => Math.random() - .5);
@@ -2287,49 +2342,59 @@ Object.assign(BUILD, {
     legs.forEach(l => l.add(sph(.016, M(0x1d1d28), 0, -.065, .008, 6, 5)));
     return { g, root, head, tail, legs, bh: .36, tint: main };
   },
-  // 交通工具居民：在車道上開，靠右行駛、會停紅燈
+  // 交通工具居民（童話玩具風）：圓弧車身、大大的車燈、白色輪框，在車道上開、會停紅燈
   taxi() {
     const g = new THREE.Group(), root = new THREE.Group(); g.add(root);
-    const paint = M(0xf5c518, { roughness: .35, metalness: .2 }), glassM = M(0x9fd4f0, { roughness: .1, metalness: .3 }), dark = M(0x2a2d32);
-    const body = mesh(new THREE.BoxGeometry(.11, .045, .2), paint, 0, .045, 0); root.add(body);
-    const cab = sph(.06, paint, 0, .075, -.005, 14, 10); cab.scale.set(.95, .6, 1.25); root.add(cab);
-    const win = sph(.061, glassM, 0, .076, .002, 14, 10); win.scale.set(.9, .5, 1.1); root.add(win);
-    root.add(mesh(new THREE.BoxGeometry(.04, .016, .02), M(0xffffff), 0, .115, -.005));          // 車頂燈「TAXI」
-    for (const s of [-1, 1]) { root.add(sph(.012, new THREE.MeshStandardMaterial({ color: 0xfff6d0, emissive: 0xfff0b0, emissiveIntensity: 1 }), s * .035, .05, .1, 8, 6)); root.add(sph(.008, M(0xff3a3a), s * .04, .05, -.1, 6, 5)); }
+    const paint = M(0xf5c518, { roughness: .3, metalness: .15 }), glassM = M(0x8ccbef, { roughness: .1, metalness: .3 }), dark = M(0x2a2d32), white = M(0xffffff, { roughness: .4 }), chrome = M(0xdfe4e8, { metalness: .8, roughness: .25 });
+    const side = new THREE.Shape();                                       // 側面輪廓：圓圓的車頭、拱起來的車頂
+    side.moveTo(-.1, .02); side.lineTo(.1, .02); side.quadraticCurveTo(.115, .02, .112, .05); side.lineTo(.07, .062); side.quadraticCurveTo(.05, .115, 0, .118); side.quadraticCurveTo(-.06, .118, -.075, .065); side.lineTo(-.108, .058); side.quadraticCurveTo(-.115, .02, -.1, .02);
+    const body = mesh(new THREE.ExtrudeGeometry(side, { depth: .09, bevelEnabled: true, bevelThickness: .012, bevelSize: .01, bevelSegments: 3 }), paint, 0, 0, -.045); body.rotation.y = -Math.PI / 2; body.position.set(.045, 0, 0); root.add(body);
+    const win = new THREE.Shape(); win.moveTo(-.058, .066); win.lineTo(.056, .066); win.quadraticCurveTo(.04, .106, 0, .108); win.quadraticCurveTo(-.05, .108, -.058, .066);
+    const wg = mesh(new THREE.ExtrudeGeometry(win, { depth: .112, bevelEnabled: false }), glassM, 0, 0, 0); wg.rotation.y = -Math.PI / 2; wg.position.set(.056, 0, 0); root.add(wg);
+    root.add(mesh(new THREE.BoxGeometry(.005, .045, .005), paint, 0, .085, .0));                 // 門柱
+    const sign = mesh(new THREE.BoxGeometry(.045, .018, .022), white, 0, .133, -.005); root.add(sign);
+    root.add(mesh(new THREE.BoxGeometry(.03, .006, .023), M(0x2a2d32), 0, .133, -.005));
+    for (const s of [-1, 1]) {
+      root.add(sph(.013, new THREE.MeshStandardMaterial({ color: 0xfff6d0, emissive: 0xfff0b0, emissiveIntensity: 1 }), s * .032, .048, .118, 10, 8));
+      root.add(sph(.008, M(0xff3a3a), s * .036, .052, -.118, 8, 6));
+    }
+    root.add(mesh(new THREE.BoxGeometry(.1, .012, .012), chrome, 0, .028, .12), mesh(new THREE.BoxGeometry(.1, .012, .012), chrome, 0, .028, -.12));
     const wheels = [];
-    for (const x of [-.056, .056]) for (const z of [-.065, .065]) { const w = new THREE.Group(); w.position.set(x, .02, z); const t = mesh(new THREE.CylinderGeometry(.02, .02, .016, 12), dark); t.rotation.z = Math.PI / 2; w.add(t); root.add(w); wheels.push(w); }
-    return { g, root, wheels, bh: .16, tint: paint };
+    for (const x of [-.054, .054]) for (const z of [-.068, .068]) { const w = new THREE.Group(); w.position.set(x, .024, z); const t = mesh(new THREE.CylinderGeometry(.024, .024, .02, 16), dark); t.rotation.z = Math.PI / 2; w.add(t); const hub = mesh(new THREE.CylinderGeometry(.011, .011, .022, 12), white); hub.rotation.z = Math.PI / 2; w.add(hub); root.add(w); wheels.push(w); }
+    return { g, root, wheels, bh: .18, tint: paint };
   },
   scooter() {
     const g = new THREE.Group(), root = new THREE.Group(); g.add(root);
-    const paint = M(0x4fb3e8, { roughness: .35, metalness: .2 }), dark = M(0x2a2d32), skin = M(0xffe0c8), shirt = M(0xf2a2c0), helmet = M(0xffffff, { roughness: .3 });
-    const deck = mesh(new THREE.BoxGeometry(.04, .03, .12), paint, 0, .03, 0); root.add(deck);
-    const front = mesh(new THREE.BoxGeometry(.045, .08, .03), paint, 0, .065, .055); front.rotation.x = -.25; root.add(front);
-    root.add(mesh(new THREE.CylinderGeometry(.004, .004, .07, 5), dark, 0, .115, .062).rotateZ(Math.PI / 2));
-    root.add(sph(.012, new THREE.MeshStandardMaterial({ color: 0xfff6d0, emissive: 0xfff0b0, emissiveIntensity: 1 }), 0, .085, .074, 8, 6));
-    const seat = sph(.03, dark, 0, .06, -.03, 10, 8); seat.scale.set(.8, .4, 1.4); root.add(seat);
+    const paint = M(0x4fb3e8, { roughness: .3, metalness: .15 }), dark = M(0x2a2d32), white = M(0xffffff), skin = M(0xffe0c8), shirt = M(0xf2a2c0), helmetM = M(0xfff4f8, { roughness: .3 });
+    const bodyS = sph(.045, paint, 0, .05, -.02, 14, 10); bodyS.scale.set(.75, .7, 1.4); root.add(bodyS);
+    const shield = sph(.04, paint, 0, .08, .05, 12, 8); shield.scale.set(.8, 1.3, .5); root.add(shield);
+    root.add(mesh(new THREE.CylinderGeometry(.004, .004, .07, 6), dark, 0, .128, .058).rotateZ(Math.PI / 2));
+    for (const s of [-1, 1]) root.add(sph(.007, M(0xdfe4e8, { metalness: .8 }), s * .035, .14, .055, 6, 5));
+    root.add(sph(.013, new THREE.MeshStandardMaterial({ color: 0xfff6d0, emissive: 0xfff0b0, emissiveIntensity: 1 }), 0, .1, .072, 10, 8));
+    const seat = sph(.03, M(0x6b4a32), 0, .085, -.035, 10, 8); seat.scale.set(.8, .35, 1.3); root.add(seat);
     const wheels = [];
-    for (const z of [-.05, .06]) { const w = new THREE.Group(); w.position.set(0, .018, z); const t = mesh(new THREE.CylinderGeometry(.018, .018, .014, 12), dark); t.rotation.z = Math.PI / 2; w.add(t); root.add(w); wheels.push(w); }
-    // 騎士（Q 版）：大頭戴安全帽
-    root.add(mesh(new THREE.CylinderGeometry(.018, .022, .05, 10), shirt, 0, .1, -.025));
-    const head = new THREE.Group(); head.position.set(0, .155, -.02); root.add(head);
+    for (const z of [-.055, .062]) { const w = new THREE.Group(); w.position.set(0, .02, z); const t = mesh(new THREE.CylinderGeometry(.02, .02, .014, 14), dark); t.rotation.z = Math.PI / 2; w.add(t); const hub = mesh(new THREE.CylinderGeometry(.009, .009, .016, 10), white); hub.rotation.z = Math.PI / 2; w.add(hub); root.add(w); wheels.push(w); }
+    root.add(mesh(new THREE.CylinderGeometry(.018, .022, .045, 12), shirt, 0, .12, -.03));
+    const head = new THREE.Group(); head.position.set(0, .172, -.025); root.add(head);
     head.add(sph(.034, skin)); cuteEyes(head, .013, -.002, .03, .008);
-    head.add(mesh(new THREE.SphereGeometry(.038, 14, 8, 0, Math.PI * 2, 0, Math.PI * .55), helmet, 0, .004, -.004));
-    return { g, root, head, wheels, bh: .22, tint: paint };
+    head.add(mesh(new THREE.SphereGeometry(.038, 16, 10, 0, Math.PI * 2, 0, Math.PI * .55), helmetM, 0, .004, -.004));
+    head.add(mesh(new THREE.TorusGeometry(.037, .004, 6, 20, Math.PI), M(0xff8fa8), 0, .006, 0).rotateY(Math.PI / 2));
+    return { g, root, head, wheels, bh: .24, tint: paint };
   },
   bus() {
     const g = new THREE.Group(), root = new THREE.Group(); g.add(root);
-    const paint = M(0x3fae5a, { roughness: .4, metalness: .15 }), white = M(0xf8f6f0, { roughness: .5 }), glassM = M(0x9fd4f0, { roughness: .1, metalness: .3 }), dark = M(0x2a2d32);
-    const body = mesh(new THREE.BoxGeometry(.13, .1, .34), white, 0, .075, 0); root.add(body);
-    root.add(mesh(new THREE.BoxGeometry(.132, .03, .342), paint, 0, .04, 0));
-    const roof = mesh(new THREE.BoxGeometry(.12, .02, .32), paint, 0, .133, 0); root.add(roof);
-    for (const s of [-1, 1]) root.add(mesh(new THREE.BoxGeometry(.002, .035, .28), glassM, s * .066, .09, 0));
-    root.add(mesh(new THREE.BoxGeometry(.11, .045, .002), glassM, 0, .095, .171));
-    root.add(mesh(new THREE.BoxGeometry(.06, .015, .003), new THREE.MeshStandardMaterial({ color: 0xffb020, emissive: 0xff9000, emissiveIntensity: .9 }), 0, .125, .172));   // 路線牌
-    for (const s of [-1, 1]) root.add(sph(.011, new THREE.MeshStandardMaterial({ color: 0xfff6d0, emissive: 0xfff0b0, emissiveIntensity: 1 }), s * .045, .045, .172, 8, 6));
+    const paint = M(0x3fae5a, { roughness: .35, metalness: .1 }), white = M(0xfffaf0, { roughness: .5 }), glassM = M(0x8ccbef, { roughness: .1, metalness: .3 }), dark = M(0x2a2d32);
+    const rr = (w, h, r) => { const s = new THREE.Shape(); s.moveTo(-w / 2 + r, 0); s.lineTo(w / 2 - r, 0); s.quadraticCurveTo(w / 2, 0, w / 2, r); s.lineTo(w / 2, h - r); s.quadraticCurveTo(w / 2, h, w / 2 - r, h); s.lineTo(-w / 2 + r, h); s.quadraticCurveTo(-w / 2, h, -w / 2, h - r); s.lineTo(-w / 2, r); s.quadraticCurveTo(-w / 2, 0, -w / 2 + r, 0); return s; };
+    const body = mesh(new THREE.ExtrudeGeometry(rr(.34, .12, .035), { depth: .11, bevelEnabled: true, bevelThickness: .01, bevelSize: .008, bevelSegments: 3 }), white, 0, .02, -.055); body.rotation.y = -Math.PI / 2; body.position.set(.055, .02, 0); root.add(body);
+    const band = mesh(new THREE.ExtrudeGeometry(rr(.345, .035, .012), { depth: .132, bevelEnabled: false }), paint, 0, .03, 0); band.rotation.y = -Math.PI / 2; band.position.set(.066, .03, 0); root.add(band);
+    const roofB = mesh(new THREE.ExtrudeGeometry(rr(.32, .02, .01), { depth: .124, bevelEnabled: false }), paint, 0, .135, 0); roofB.rotation.y = -Math.PI / 2; roofB.position.set(.062, .135, 0); root.add(roofB);
+    for (const s of [-1, 1]) for (let k = 0; k < 5; k++) root.add(mesh(new THREE.BoxGeometry(.004, .038, .045), glassM, s * .066, .1, -.12 + k * .058));
+    root.add(mesh(new THREE.BoxGeometry(.1, .05, .004), glassM, 0, .1, .181));
+    root.add(mesh(new THREE.BoxGeometry(.06, .016, .004), new THREE.MeshStandardMaterial({ color: 0xffb020, emissive: 0xff9000, emissiveIntensity: .9 }), 0, .138, .181));
+    for (const s of [-1, 1]) root.add(sph(.013, new THREE.MeshStandardMaterial({ color: 0xfff6d0, emissive: 0xfff0b0, emissiveIntensity: 1 }), s * .042, .05, .18, 10, 8));
     const wheels = [];
-    for (const x of [-.062, .062]) for (const z of [-.11, .11]) { const w = new THREE.Group(); w.position.set(x, .022, z); const t = mesh(new THREE.CylinderGeometry(.023, .023, .018, 12), dark); t.rotation.z = Math.PI / 2; w.add(t); root.add(w); wheels.push(w); }
-    return { g, root, wheels, bh: .2, tint: paint };
+    for (const x of [-.062, .062]) for (const z of [-.11, .11]) { const w = new THREE.Group(); w.position.set(x, .026, z); const t = mesh(new THREE.CylinderGeometry(.026, .026, .02, 16), dark); t.rotation.z = Math.PI / 2; w.add(t); const hub = mesh(new THREE.CylinderGeometry(.012, .012, .022, 12), M(0xffffff)); hub.rotation.z = Math.PI / 2; w.add(hub); root.add(w); wheels.push(w); }
+    return { g, root, wheels, bh: .22, tint: paint };
   }
 });
 Object.assign(KIND, { unicorn: 'ground', frog: 'ground', swan: 'swim', dragon: 'bird', turtle: 'swim', crab: 'ground', dolphin: 'swim', parrot: 'bird', elf: 'ground', reindeer: 'ground', husky: 'ground', penguin: 'ground', nian: 'ground', firekid: 'ground', lioncub: 'ground', taxi: 'road', scooter: 'road', bus: 'road' });
@@ -3575,7 +3640,7 @@ addEventListener('beforeunload', save);
 
 /* ================= 主迴圈 ================= */
 let last = performance.now(), time = 0;
-const CLOSE = new URLSearchParams(location.search).has('close');   // 近拍檢視：index.html?close
+const CLOSE = new URLSearchParams(location.search).has('close'), LOW = new URLSearchParams(location.search).has('low');   // 低角度近拍：index.html?close&low（開發檢查用）   // 近拍檢視：index.html?close
 function frame(now) {
   requestAnimationFrame(frame);
   placeCareNote();
@@ -3592,7 +3657,8 @@ function frame(now) {
   mouse.sy += (mouse.y - mouse.sy) * (1 - Math.exp(-dt * 1.5));
   if (CLOSE) {
     const p = planetPivot.position;
-    camera.position.set(p.x - 2.2, 2.2, 9.5); camera.lookAt(p.x, .6, 0);
+    if (LOW) { camera.position.set(p.x - .9, 1.6, 6.2); camera.lookAt(p.x, 1.2, 0); }
+    else { camera.position.set(p.x - 2.2, 2.2, 9.5); camera.lookAt(p.x, .6, 0); }
   } else {
     camera.position.set(mouse.sx * .7 + Math.sin(time * .05) * .3, -mouse.sy * .45 + Math.sin(time * .07) * .15, CAM_Z);
     camera.lookAt(0, 0, 0);
