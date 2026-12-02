@@ -77,6 +77,13 @@
   .opt{padding:10px 4px 8px;border-radius:10px;background:var(--cream);border:1.5px solid var(--line);box-shadow:0 2px 0 var(--line);
     display:flex;flex-direction:column;align-items:center;gap:4px;font-family:var(--serif);font-size:13px;letter-spacing:.08em;color:var(--ink)}
   .opt:hover{background:#fff1d6}
+  .modal{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(40,28,18,.45)}
+  .modal-card{width:min(560px,100%);max-height:calc(100vh - 32px);overflow:auto;padding:14px 16px;border-radius:14px;background:var(--cream);border:1.5px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.25)}
+  .mode-table{width:100%;border-collapse:collapse;margin-top:10px;font-size:12.5px;line-height:1.5}
+  .mode-table th{position:sticky;top:-14px;background:#f1e4c9;font-family:var(--serif);letter-spacing:.06em;padding:6px;text-align:left}
+  .mode-table td{padding:6px;border-top:1px dashed var(--line);vertical-align:top}
+  .mode-table td:nth-child(2),.mode-table td:nth-child(3),.mode-table th:nth-child(2),.mode-table th:nth-child(3){width:30%}
+  .groq-only{opacity:.5}
   .opt.on{background:var(--sage);border-color:var(--sage-d);color:#fbfff4;box-shadow:0 2px 0 var(--sage-d)}
   .note{margin-top:9px;font-size:11.5px;color:var(--ink-dim);line-height:1.5}
   .mbar{display:flex;align-items:center;gap:6px}
@@ -155,8 +162,18 @@
       <button class="opt" data-mode="official">本機模式<small>本機規則</small></button>
 
       <button class="opt" data-mode="personal" disabled>Groq AI<small id="cloudNote">雲端未啟用</small></button>
+      <button class="opt" type="button" id="modeHelp">模式說明<small>功能差異</small></button>
+    </div>
+    <div class="modal" id="modeBox" hidden role="dialog" aria-modal="true" aria-labelledby="modeBoxTitle">
+      <div class="modal-card">
+        <div class="ttl" id="modeBoxTitle">本機模式與 Groq AI 的差別</div>
+        <table class="mode-table"><thead><tr><th>功能</th><th>本機模式</th><th>Groq AI</th></tr></thead><tbody><tr><td>查行程、登記、取消、改期（可一次多筆）</td><td>✔</td><td>✔（口語句子可請 Groq 先整理）</td></tr><tr><td>確認卡片：確認／修改／取消</td><td>✔</td><td>✔</td></tr><tr><td>行程提醒、主動問候、勿擾、睡眠時段</td><td>✔</td><td>✔</td></tr><tr><td>長期記憶（記住喜好、保存期限）</td><td>✔（只存本機）</td><td>✔（只存本機，不送 Groq）</td></tr><tr><td>按住說話（語音辨識）</td><td>✔ 離線辨識</td><td>✔ 可改用 Groq 辨識，較準確</td></tr><tr><td>小公主可愛聲（本機 AI 合成）、說話節奏</td><td>✔</td><td>✔</td></tr><tr><td>臺灣自然女聲（線上）</td><td>—</td><td>✔</td></tr><tr><td>星球居民、說故事、時間日期</td><td>✔</td><td>✔</td></tr><tr><td>Google 行事曆同步</td><td>✔（政策允許雲端時）</td><td>✔</td></tr><tr><td>自由聊天（任何話題、記得最近 8 句）</td><td>只聊行程與星球</td><td>✔</td></tr><tr><td>天氣、新聞、股價、比賽（上網查）</td><td>—</td><td>✔</td></tr><tr><td>寫信、翻譯、解釋、規劃、計算</td><td>—</td><td>✔</td></tr><tr><td>回覆附可點的連結</td><td>—</td><td>✔</td></tr><tr><td>「＋」看圖片或文字檔</td><td>—</td><td>✔</td></tr><tr><td>聊心情</td><td>固定幾句回應</td><td>✔ 依你說的內容接話</td></tr><tr><td>個性、所在地設定</td><td>—</td><td>✔</td></tr><tr><td>資料會送出電腦嗎</td><td>完全離線，不送出</td><td>送出聊天內容、所在地、附件；行事曆與記憶不送</td></tr></tbody></table>
+        <div class="note">行事曆、提醒、記憶在兩種模式都只在這台電腦處理；Groq 不能直接修改行事曆，寫入前一定先請你確認。送到 Groq 的文字會先遮蔽身分證、手機、Email、卡號；圖片裡的個資無法遮蔽。公務或機密內容請用本機模式。</div>
+        <div class="row"><button class="btn cream" id="modeBoxClose">知道了</button></div>
+      </div>
     </div>
     <div class="key-tools"><label for="groqKey">Groq API 金鑰</label><input id="groqKey" type="password" autocomplete="off" spellcheck="false" placeholder="gsk_…"><button class="btn cream" id="saveKey">儲存金鑰</button><a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">申請免費 Groq API 金鑰 ↗</a><small id="keyState" role="status"></small></div>
+    <div class="note" id="groqOnlyNote" hidden>目前是本機模式：下面灰色的選項要切換到 Groq AI 才能使用。</div>
     <div class="ai-row"><label><input type="checkbox" id="aiStt">用 Groq 辨識語音（較準確；錄音會傳到 Groq）</label></div>
     <div class="ai-row"><label><input type="checkbox" id="aiCal">用 Groq 幫忙整理行程（只送你說的那一句，寫入前仍會請你確認）</label></div>
     <div class="ai-row"><label>小公主的個性（Groq 聊天時使用）</label><select id="aiPersona"><option value="lively">活潑開朗</option><option value="gentle">溫柔體貼</option><option value="shy">害羞內向</option><option value="smart">知性博學</option></select></div>
@@ -622,6 +639,13 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
       const set = st.settings || {};
       $('aiCal').checked = set.cloudCalendar !== false; $('aiCal').disabled = !st.cloudAllowed;
       $('aiStt').checked = !!set.cloudStt; $('aiStt').disabled = !st.cloudAllowed || !st.cloudConfigured;
+      // 這些只在 Groq AI 模式有作用：本機模式時鎖住，旁邊註明
+      const groq = st.mode === 'personal';
+      for (const id of ['aiStt', 'aiCal', 'aiPersona', 'aiCity']) {
+        if (!groq) $(id).disabled = true; else if (id === 'aiPersona' || id === 'aiCity') $(id).disabled = false;
+        const row = $(id).closest('.ai-row'); row.classList.toggle('groq-only', !groq); row.title = groq ? '' : '切換到 Groq AI 模式才能使用';
+      }
+      $('groqOnlyNote').hidden = groq;
       $('aiCity').value = set.city || ''; $('aiPersona').value = set.persona || 'lively'; $('aiCallMe').value = set.callMe || '';
       $('quietOn').checked = set.quietHours !== false;
       $('aiMask').checked = !!set.maskTitles;
@@ -758,6 +782,10 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
   };
   memStats();
   $('aiLog').onclick = async () => { const r = await aiPost('/ai/log/clear'); toast(r.ok ? '紀錄檔已清除' : '無法清除'); };
+  $('modeHelp').onclick = () => { $('modeBox').hidden = false; $('modeBoxClose').focus(); };
+  $('modeBoxClose').onclick = () => { $('modeBox').hidden = true; $('modeHelp').focus(); };
+  $('modeBox').onclick = e => { if (e.target === $('modeBox')) $('modeBoxClose').click(); };
+  addEventListener('keydown', e => { if (e.key === 'Escape' && !$('modeBox').hidden) $('modeBoxClose').click(); });
   document.querySelectorAll('[data-mode]').forEach(b => b.onclick = async () => {
     const mode = b.dataset.mode;
     let consent = false;
