@@ -117,10 +117,12 @@
 [data-outfit="garden"] { --outfit-art:url("outfit-garden.png"); }
 [data-outfit="swim"] { --outfit-art:url("outfit-swim.png"); }
 [data-outfit="xmas"] { --outfit-art:url("outfit-xmas.png"); }
+[data-outfit="qipao"] { --outfit-art:url("outfit-qipao.png"); }
 [data-planet="classic"] { --planet-art:url("planet-classic.png"); }
 [data-planet="fairy"] { --planet-art:url("planet-fairy.png"); }
 [data-planet="hawaii"] { --planet-art:url("planet-hawaii.png"); }
 [data-planet="xmas"] { --planet-art:url("planet-xmas.png"); }
+[data-planet="cny"] { --planet-art:url("planet-cny.png"); }
 [data-add="unicorn"] { --art: url("unicorn.png"); }
 [data-add="frog"] { --art: url("frog.png"); }
 [data-add="swan"] { --art: url("swan.png"); }
@@ -133,3 +135,9 @@
 [data-add="reindeer"] { --art: url("reindeer.png"); }
 [data-add="husky"] { --art: url("husky.png"); }
 [data-add="penguin"] { --art: url("penguin.png"); }
+[data-add="nian"] { --art: url("nian.png"); }
+[data-add="firekid"] { --art: url("firekid.png"); }
+[data-add="lioncub"] { --art: url("lioncub.png"); }
+[data-add="taxi"] { --art: url("taxi.png"); }
+[data-add="scooter"] { --art: url("scooter.png"); }
+[data-add="bus"] { --art: url("bus.png"); }
