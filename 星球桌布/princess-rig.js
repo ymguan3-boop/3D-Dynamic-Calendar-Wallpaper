@@ -317,6 +317,117 @@ export function createPrincess(THREE, gltfScene) {
   oval(tip, fur, [0, .17, 0], [.03, .03, .03]);
   const band = new THREE.Mesh(new THREE.TorusGeometry(.118, .026, 10, 36), fur); band.rotation.x = Math.PI / 2; band.position.y = -.002; hat.add(band);
   hat.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  // 新年旗袍短裙套裝＋包包頭：中國紅絲綢（光澤、暗金雲紋）配金色滾邊、立領、斜襟盤扣，短袖與及膝短裙
+  const silkTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+    g.fillStyle = '#c4122b'; g.fillRect(0, 0, 256, 256);
+    g.strokeStyle = 'rgba(255,210,110,.85)'; g.lineWidth = 3.5;
+    for (const [x, y] of [[64, 64], [192, 192], [192, 64], [64, 192], [128, 0], [0, 128], [128, 256], [256, 128]]) {          // 祥雲：三個相連的小渦
+      for (const [dx, dy, r] of [[-14, 4, 12], [8, -6, 15], [26, 6, 10]]) { g.beginPath(); g.arc(x + dx, y + dy, r, Math.PI * .9, Math.PI * 2.4); g.stroke(); }
+    }
+    g.fillStyle = 'rgba(255,215,120,.7)';
+    for (const [x, y] of [[128, 128], [0, 0], [256, 0], [0, 256], [256, 256], [128, 64], [64, 128], [192, 128], [128, 192]]) {  // 小梅花
+      for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; g.beginPath(); g.arc(x + Math.cos(a) * 7, y + Math.sin(a) * 7, 5, 0, 7); g.fill(); }
+    }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 2); t.anisotropy = 4;
+    return t;
+  })();
+  const canvasMap = (w, h, draw, rx = 1, ry = 1) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.anisotropy = 4; return t; };
+  const brocadeTex = canvasMap(256, 32, (g, w, h) => {                    // 金底、紅色回紋與菱格：滾邊寬帶
+    const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#f6d27a'); gr.addColorStop(.5, '#d9a23a'); gr.addColorStop(1, '#f2c862');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    g.strokeStyle = '#9e1424'; g.lineWidth = 2.5;
+    for (let x = 0; x < w; x += 32) { g.strokeRect(x + 6, 7, 20, 18); g.beginPath(); g.moveTo(x + 11, 16); g.lineTo(x + 16, 11); g.lineTo(x + 21, 16); g.lineTo(x + 16, 21); g.closePath(); g.stroke(); }
+    g.fillStyle = '#b8862a'; g.fillRect(0, 0, w, 2); g.fillRect(0, h - 2, w, 2);
+  }, 8, 1);
+  const brocade = new THREE.MeshStandardMaterial({ map: brocadeTex, metalness: .65, roughness: .32 });
+  const peonyTex = canvasMap(1024, 256, (g, w, h) => {
+    g.drawImage(silkTex.image, 0, 0, 256, 256, 0, 0, w / 4, h); g.drawImage(silkTex.image, 0, 0, 256, 256, w / 4, 0, w / 4, h);
+    g.drawImage(silkTex.image, 0, 0, 256, 256, w / 2, 0, w / 4, h); g.drawImage(silkTex.image, 0, 0, 256, 256, w * .75, 0, w / 4, h);
+    const flower = (cx, cy, r) => {                                        // 金線牡丹：三層花瓣、花心、葉子
+      g.strokeStyle = '#ffd98a'; g.fillStyle = 'rgba(240,190,80,.55)'; g.lineWidth = 3;
+      for (const [rr, n, off] of [[r, 7, 0], [r * .68, 6, .3], [r * .4, 5, .6]]) for (let k = 0; k < n; k++) {
+        const a = off + k / n * Math.PI * 2; g.beginPath(); g.ellipse(cx + Math.cos(a) * rr * .55, cy + Math.sin(a) * rr * .55, rr * .5, rr * .3, a, 0, 7); g.fill(); g.stroke();
+      }
+      g.fillStyle = '#fff0b8'; g.beginPath(); g.arc(cx, cy, r * .14, 0, 7); g.fill();
+      g.fillStyle = 'rgba(230,180,70,.6)';
+      for (const a of [2.4, 3.6, .9]) { g.beginPath(); g.ellipse(cx + Math.cos(a) * r * 1.15, cy + Math.sin(a) * r * 1.15, r * .45, r * .17, a, 0, 7); g.fill(); g.stroke(); }
+    };
+    flower(w * .09, h * .62, 62); flower(w * .2, h * .3, 34);              // 裙子正面偏一側
+  }, 1, 1);
+  const skirtSilk = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: peonyTex, roughness: .38, sheen: .9, sheenRoughness: .35, sheenColor: new THREE.Color(0xffc98a), clearcoat: .15, clearcoatRoughness: .5 });
+  const silk = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: silkTex, roughness: .38, sheen: .9, sheenRoughness: .35, sheenColor: new THREE.Color(0xffc98a), clearcoat: .15, clearcoatRoughness: .5 });
+  const goldTrim = new THREE.MeshStandardMaterial({ color: 0xe6b43e, metalness: .85, roughness: .28 });
+  const qipao = new THREE.Group(); J.hips.add(qipao);                    // 臀部原點在 y=.36
+  const sheath = new THREE.Mesh(new THREE.LatheGeometry([                 // 合身的短裙（腰→臀→膝上）
+    new THREE.Vector2(.083, .03), new THREE.Vector2(.092, .0), new THREE.Vector2(.106, -.04), new THREE.Vector2(.108, -.08),
+    new THREE.Vector2(.103, -.13), new THREE.Vector2(.1, -.15)
+  ].reverse(), 48), skirtSilk);
+  sheath.castShadow = true; qipao.add(sheath);
+  const goldBand = (parent, r0, r1, y0, y1, seg = 48) => { const b = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, y1 - y0, seg, 1, true), brocade); b.position.y = (y0 + y1) / 2; b.castShadow = true; parent.add(b); return b; };
+  const ring = (parent, r, tube, y, mat = goldTrim) => { const t = new THREE.Mesh(new THREE.TorusGeometry(r, tube, 8, 40), mat); t.rotation.x = Math.PI / 2; t.position.y = y; parent.add(t); return t; };
+  goldBand(qipao, .1015, .1045, -.15, -.128);                                // 裙襬寬織錦帶
+  ring(qipao, .1, .005, -.15); ring(qipao, .1042, .0028, -.128);
+  for (const side of [-1, 1]) {                                           // 兩側開衩：前後兩條金色滾邊
+    for (const z of [-.012, .012]) { const slit = new THREE.Mesh(new THREE.CylinderGeometry(.0028, .0028, .075, 6), goldTrim); slit.position.set(side * .104, -.113, z); qipao.add(slit); }
+    oval(qipao, goldTrim, [side * .105, -.075, 0], [.006, .006, .006]);
+    oval(qipao, skin, [side * .043, -.17, .004], [.026, .045, .026]);   // 裙襬下的大腿，接到白襪
+  }
+  const qTop = new THREE.Group(); J.chest.add(qTop);                       // 胸口原點在 y=.40
+  const collar = goldBand(qTop, .04, .037, .134, .166, 28);                   // 立領：金色織錦
+  void collar;
+  ring(qTop, .037, .0038, .166); ring(qTop, .041, .0035, .134);
+  // 斜襟：從領口斜到腋下的金色滾邊，配三顆盤扣。每一點都量上衣表面再貼上去，不會浮在外面
+  root.updateMatrixWorld(true);
+  const caster = new THREE.Raycaster(), wp = new THREE.Vector3();
+  const onBodice = (deg, y, lift = .0035) => {
+    const a = deg * Math.PI / 180, center = J.chest.localToWorld(new THREE.Vector3(0, y, 0));
+    const from = J.chest.localToWorld(new THREE.Vector3(Math.sin(a) * .3, y, Math.cos(a) * .3));
+    caster.set(from, center.clone().sub(from).normalize());
+    const hit = caster.intersectObject(J.bodice, false)[0];
+    wp.copy(hit ? hit.point : J.chest.localToWorld(new THREE.Vector3(Math.sin(a) * .09, y, Math.cos(a) * .09)));
+    const p = qTop.worldToLocal(wp.clone()), out = new THREE.Vector3(p.x, 0, p.z).normalize();
+    return p.addScaledVector(out, lift);
+  };
+  const lapel = new THREE.CatmullRomCurve3([[8, .138], [28, .124], [50, .108], [72, .09], [88, .072]].map(([d, y]) => onBodice(d, y)));
+  qTop.add(new THREE.Mesh(new THREE.TubeGeometry(lapel, 32, .004, 6), goldTrim));
+  const lapel2 = new THREE.CatmullRomCurve3([[10, .128], [30, .114], [51, .098], [72, .08], [87, .062]].map(([d, y]) => onBodice(d, y)));
+  qTop.add(new THREE.Mesh(new THREE.TubeGeometry(lapel2, 32, .0022, 6), goldTrim));
+  for (const [d, y] of [[22, .128], [48, .11], [74, .088]]) {
+    const knot = new THREE.Group(); knot.position.copy(onBodice(d, y, .005)); knot.lookAt(qTop.localToWorld(new THREE.Vector3(0, y, 0)).multiplyScalar(1));
+    knot.rotateY(Math.PI); qTop.add(knot);
+    oval(knot, goldTrim, [0, 0, 0], [.008, .008, .008]);
+    for (const s of [-1, 1]) { oval(knot, goldTrim, [s * .013, 0, 0], [.011, .004, .0045]); oval(knot, goldTrim, [s * .023, 0, 0], [.004, .004, .004]); }
+  }
+  goldBand(qTop, .0935, .0935, -.03, -.012);                                  // 織錦腰帶
+  ring(qTop, .093, .003, -.03); ring(qTop, .093, .003, -.012);
+  const sleeves = [];
+  for (const side of ['L', 'R']) {                                        // 短短的包袖，袖口金邊
+    const arm = J['upperArm_' + side]; if (!arm) continue;
+    const x = side === 'L' ? .008 : -.008, cap = new THREE.Group(); arm.add(cap); sleeves.push(cap);
+    const c = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12, 0, Math.PI * 2, 0, Math.PI * .62), silk);
+    c.scale.set(.044, .05, .044); c.position.set(x, -.005, 0); c.rotation.z = side === 'L' ? -.35 : .35; c.castShadow = true; cap.add(c);
+    // 袖口金邊：放在袖子本身的邊緣上，跟著袖子的角度
+    const edge = Math.PI * .62, cuffRing = new THREE.Mesh(new THREE.TorusGeometry(Math.sin(edge), .07, 6, 28), goldTrim);
+    cuffRing.rotation.x = Math.PI / 2; cuffRing.position.y = Math.cos(edge); c.add(cuffRing);
+  }
+  // 包包頭：頭頂兩側各一個髮髻，紅緞帶纏繞、金髮簪與小流蘇
+  const buns = new THREE.Group(); J.head.add(buns);
+  const ribbon = new THREE.MeshStandardMaterial({ color: 0xd11a30, roughness: .55 });
+  const tassel = new THREE.MeshStandardMaterial({ color: 0xe8273c, roughness: .9 });
+  for (const s of [-1, 1]) {
+    const bun = new THREE.Group(); bun.position.set(s * .088, .225, -.012); bun.rotation.z = -s * .35; buns.add(bun);
+    oval(bun, hair, [0, 0, 0], [.056, .052, .054]);
+    const wrap = new THREE.Mesh(new THREE.TorusGeometry(.05, .009, 8, 28), ribbon); wrap.rotation.x = Math.PI / 2; wrap.position.y = -.024; bun.add(wrap);
+    const pin = new THREE.Mesh(new THREE.CylinderGeometry(.003, .003, .14, 6), goldTrim); pin.rotation.z = Math.PI / 2 + s * .25; pin.position.set(0, .012, .02); bun.add(pin);
+    oval(bun, goldTrim, [s * .07, .012 + s * .018, .02], [.009, .009, .009]);
+    const tas = new THREE.Group(); tas.position.set(s * .045, -.04, .02); bun.add(tas);
+    oval(tas, goldTrim, [0, 0, 0], [.007, .007, .007]);
+    oval(tas, tassel, [0, -.025, 0], [.008, .022, .008]);
+  }
+  for (const o of [qipao, qTop, buns]) o.traverse(m => { if (m.isMesh) m.castShadow = true; });
+  const qipaoHide = Object.entries(J).filter(([name]) => /^(collar|stomacher|lace_eye_|lacing_|brooch|puff_|cuff_)/.test(name));
   const crownParts = J.crown.children.filter(o => o !== hat);
   const dressDetails = Object.entries(J).filter(([name]) =>
     /^(collar|stomacher|lace_eye_|lacing_|brooch|puff_|cuff_|shoe_|sock_)/.test(name));
@@ -328,12 +439,16 @@ export function createPrincess(THREE, gltfScene) {
       if (isGarden) material.color.setHex(dressPalette[material.name]);
       if (isXmas && Object.hasOwn(xmasPalette, material.name)) material.color.setHex(xmasPalette[material.name]);
     }
+    const isQipao = outfit === 'qipao';
     xmasParts.visible = bells.visible = hat.visible = isXmas;
-    for (const part of crownParts) part.visible = !isXmas;
-    J.bodice.material = isSwim ? swimFabric : originalBodiceMaterial;
-    J.skirt.visible = J.sash.visible = J.bow.visible = !isSwim;
+    for (const part of crownParts) part.visible = !isXmas && !isQipao;
+    J.bodice.material = isSwim ? swimFabric : isQipao ? silk : originalBodiceMaterial;
+    J.skirt.visible = J.sash.visible = J.bow.visible = !isSwim && !isQipao;
     for (const [,object] of dressDetails) object.visible = !isSwim;
-    J.hairBack.visible = !isGarden && !isSwim;
+    if (isQipao) for (const [,object] of qipaoHide) object.visible = false;   // 鞋襪保留
+    qipao.visible = qTop.visible = buns.visible = isQipao;
+    for (const s of sleeves) s.visible = isQipao;
+    J.hairBack.visible = !isGarden && !isSwim && !isQipao;
     braids.visible = isSwim;
     ponytail.visible = isGarden;
     swimwear.visible = isSwim;

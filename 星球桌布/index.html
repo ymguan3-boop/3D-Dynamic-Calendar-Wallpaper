@@ -2420,7 +2420,7 @@ function onLivelyProp(name, val) {
 }
 
 function setPrincessOutfit(outfit) {
-  const next = ['garden', 'swim', 'xmas'].includes(outfit) ? outfit : 'classic';
+  const next = ['garden', 'swim', 'xmas', 'qipao'].includes(outfit) ? outfit : 'classic';
   if (prince.outfit === next) return;
   prince.outfit = next;
   prince.model?.setOutfit(next);
@@ -2550,7 +2550,7 @@ function runCmd(c) {
     pushData(false);
     return;
   }
-  if (c.a === 'outfit' && ['classic', 'garden', 'swim', 'xmas'].includes(c.v)) {
+  if (c.a === 'outfit' && ['classic', 'garden', 'swim', 'xmas', 'qipao'].includes(c.v)) {
     setPrincessOutfit(c.v);
     save();
     pushData(false);
