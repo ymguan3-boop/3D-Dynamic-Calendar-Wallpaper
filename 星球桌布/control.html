@@ -237,6 +237,7 @@
         <button type="button" data-planet="fairy" aria-pressed="false"><span>童話星球</span></button>
         <button type="button" data-planet="hawaii" aria-pressed="false"><span>夏威夷群島</span></button>
         <button type="button" data-planet="xmas" aria-pressed="false"><span>聖誕群島</span></button>
+        <button type="button" data-planet="cny" aria-pressed="false"><span>台灣過年</span></button>
       </div>
     </fieldset>
     <div class="note" id="planetNote">換星球時居民會歸 0，請在新的星球上重新新增。每個星球最多 30 位居民。</div>
@@ -259,6 +260,9 @@
       <button class="tile" data-add="reindeer" data-planet-only="xmas" hidden><span>麋鹿</span></button>
       <button class="tile" data-add="husky" data-planet-only="xmas" hidden><span>哈士奇</span></button>
       <button class="tile" data-add="penguin" data-planet-only="xmas" hidden><span>企鵝</span></button>
+      <button class="tile" data-add="nian" data-planet-only="cny" hidden><span>年獸</span></button>
+      <button class="tile" data-add="firekid" data-planet-only="cny" hidden><span>放鞭炮小孩</span></button>
+      <button class="tile" data-add="lioncub" data-planet-only="cny" hidden><span>小醒獅</span></button>
     </div>
     <div class="row">
       <button class="story-action" data-cmd="shower" data-story-action="meteor">流星雨</button>
@@ -424,9 +428,9 @@
     }
   }
   const names = { fox: '狐狸', sheep: '綿羊', snake: '小蛇', bird: '小鳥', butterfly: '蝴蝶', rabbit: '兔子',
-    unicorn: '獨角獸', frog: '青蛙', swan: '天鵝', dragon: '小龍', turtle: '海龜', crab: '螃蟹', dolphin: '海豚', parrot: '鸚鵡', elf: '小精靈', reindeer: '麋鹿', husky: '哈士奇', penguin: '企鵝' };
+    unicorn: '獨角獸', frog: '青蛙', swan: '天鵝', dragon: '小龍', turtle: '海龜', crab: '螃蟹', dolphin: '海豚', parrot: '鸚鵡', elf: '小精靈', reindeer: '麋鹿', husky: '哈士奇', penguin: '企鵝', nian: '年獸', firekid: '放鞭炮小孩', lioncub: '小醒獅' };
   /* ---------- 星球造型：童話星球、夏威夷群島、聖誕群島各有特有的居民 ---------- */
-  const planetNames = { classic: '小小星球', fairy: '童話星球', hawaii: '夏威夷群島', xmas: '聖誕群島' };
+  const planetNames = { classic: '小小星球', fairy: '童話星球', hawaii: '夏威夷群島', xmas: '聖誕群島', cny: '台灣過年' };
   const planetButtons = [...document.querySelectorAll('[data-planet]')];
   let requestedPlanet = null;
   function showPlanet(value) {

@@ -55,7 +55,7 @@ export function cleanReply(text) {
 // 唸出來的文字：網址不唸
 export const speakable = text => String(text || '').replace(URL_RX, '').replace(/[ \t]+\n/g, '\n').replace(/[ \t]{2,}/g, ' ').trim();
 const SPECIES = { fox: '狐狸', sheep: '綿羊', rabbit: '兔子', snake: '小蛇', bird: '小鳥', butterfly: '蝴蝶',
-  unicorn: '獨角獸', frog: '青蛙', swan: '天鵝', dragon: '小龍', turtle: '海龜', crab: '螃蟹', dolphin: '海豚', parrot: '鸚鵡', elf: '小精靈', reindeer: '麋鹿', husky: '哈士奇', penguin: '企鵝' };
+  unicorn: '獨角獸', frog: '青蛙', swan: '天鵝', dragon: '小龍', turtle: '海龜', crab: '螃蟹', dolphin: '海豚', parrot: '鸚鵡', elf: '小精靈', reindeer: '麋鹿', husky: '哈士奇', penguin: '企鵝', nian: '年獸', firekid: '放鞭炮小孩', lioncub: '小醒獅' };
 
 function newRequestId() {
   const b = new Uint8Array(12);
