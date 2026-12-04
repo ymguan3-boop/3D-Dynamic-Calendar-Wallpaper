@@ -26,6 +26,10 @@ const embedPage = html => embedIcons(html).replace('<script src="calendar-export
 const AI_FILES = [
   { file: 'ai/lib/princess-ai.js', from: 'ai/princess-ai.js' },
   { file: 'ai/lib/local-intent.js', from: 'ai/local-intent.js' },
+  { file: 'ai/lib/doc-events.js', from: 'ai/doc-events.js' },
+  { file: 'ai/lib/doc-text.js', from: 'ai/doc-text.js' },
+  ...['pdf.min.mjs', 'pdf.worker.min.mjs', ...fs.readdirSync(path.join(__dirname, 'ai', 'lib')).filter(n => n.startsWith('pdfcmap-')).sort()]
+    .map(f => ({ file: 'ai/lib/' + f, from: 'ai/lib/' + f })),
   { file: 'ai/lib/vosk.js', from: 'ai/lib/vosk.js' },
   { file: 'ai/lib/opencc-cn2t.js', from: 'ai/lib/opencc-cn2t.js' },
   ...['tts-worker.js', 'tts-frontend.js', 'pinyin-pro.mjs', 'ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']
@@ -47,6 +51,8 @@ const SBOM = [
     url: 'https://github.com/microsoft/onnxruntime', note: '在瀏覽器內執行聲音模型（WebAssembly）', ai: true },
   { name: 'pinyin-pro', version: '3.29.5', license: 'MIT', files: ['ai/lib/pinyin-pro.mjs'], url: 'https://github.com/zh-lx/pinyin-pro',
     note: '查詢中文讀音；包成 ES module，程式碼未修改', ai: true },
+  { name: 'pdf.js (pdfjs-dist)', version: '4.10.38', license: 'Apache-2.0', files: ['ai/lib/pdf.min.mjs', 'ai/lib/pdf.worker.min.mjs', 'ai/lib/pdfcmap-*.bcmap'], url: 'https://github.com/mozilla/pdf.js',
+    note: '在瀏覽器裡把附上的 PDF 讀成文字（找行程用）；只放中文相關的字元對照表，程式碼未修改；關閉 eval（isEvalSupported:false）', ai: true },
   { name: 'opencc-js', version: '1.4.2', license: 'MIT AND Apache-2.0', files: ['ai/lib/opencc-cn2t.js'], url: 'https://github.com/nk2028/opencc-js',
     note: '程式 MIT；字典來自 OpenCC（Apache-2.0）。用於把辨識結果轉成臺灣繁體', ai: true },
 ];

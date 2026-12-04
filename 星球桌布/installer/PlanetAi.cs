@@ -127,7 +127,7 @@ public static class PlanetAi {
     if (!File.Exists(file)) return null;
     string ext = Path.GetExtension(file).ToLowerInvariant();
     string type = ext == ".js" || ext == ".mjs" ? "text/javascript; charset=utf-8" : ext == ".wasm" ? "application/wasm" : ext == ".onnx" ? "application/octet-stream" :
-      ext == ".gz" || ext == ".tgz" ? "application/gzip" : ext == ".json" ? "application/json; charset=utf-8" : null;
+      ext == ".gz" || ext == ".tgz" ? "application/gzip" : ext == ".bcmap" ? "application/octet-stream" : ext == ".json" ? "application/json; charset=utf-8" : null;
     if (type == null) return null;
     var r = new AiResponse(); r.Type = type; r.Body = File.ReadAllBytes(file); return r;
   }
@@ -246,7 +246,7 @@ public static class PlanetAi {
   static readonly Dictionary<string, Proposal> proposals = new Dictionary<string, Proposal>();
   static readonly Dictionary<string, DateTime> committed = new Dictionary<string, DateTime>();
   static readonly string[] Emotions = { "idle", "blink", "happy", "talk", "shy", "star", "sad", "wow" };
-  static readonly string[] PostRoutes = { "/ai/calendar/propose", "/ai/calendar/commit", "/ai/speech", "/ai/open-chat", "/ai/groq-key", "/ai/voice", "/ai/mode", "/ai/settings", "/ai/log/clear", "/ai/cloud", "/ai/cloud/parse", "/ai/transcribe",
+  static readonly string[] PostRoutes = { "/ai/calendar/propose", "/ai/calendar/commit", "/ai/speech", "/ai/open-chat", "/ai/groq-key", "/ai/voice", "/ai/mode", "/ai/settings", "/ai/log/clear", "/ai/cloud", "/ai/cloud/parse", "/ai/cloud/doc", "/ai/transcribe",
     "/ai/memory/list", "/ai/memory/add", "/ai/memory/update", "/ai/memory/delete", "/ai/memory/recall", "/ai/memory/compact", "/ai/memory/export", "/ai/memory/touch", "/ai/host/stop", "/ai/host/uninstall",
     "/ai/google/status", "/ai/google/client", "/ai/google/connect", "/ai/google/sync", "/ai/google/disconnect" };
   static readonly string[] Gestures ={ "", "wave", "pet", "reach", "water", "stars", "thumb", "cheer", "sit" };
@@ -440,7 +440,7 @@ public static class PlanetAi {
         ",\"chatHours\":" + json.Serialize(settings.ContainsKey("chatHours") ? settings["chatHours"] : new ArrayList()) + ",\"before\":" + Int("remindBefore") + ",\"dnd\":" + (Bool("dnd") ? "true" : "false") +
         ",\"remindInDnd\":true,\"infer\":" + (Bool("careInfer") ? "true" : "false") + ",\"routines\":" + RoutineNotes(Bool("memEnabled")) + ",\"quiet\":" + (Bool("quietHours") ? "true" : "false") + ",\"callMe\":" + json.Serialize(Str("callMe") ?? "") + "}}");
     }
-    var body = Parse(readBody(path == "/ai/transcribe" ? 1500000 : path == "/ai/cloud" ? 1600000 : 16384));   // /ai/cloud may carry one resized image
+    var body = Parse(readBody(path == "/ai/transcribe" ? 1500000 : path == "/ai/cloud" ? 1600000 : path == "/ai/cloud/doc" ? 200000 : 16384));   // /ai/cloud may carry one resized image
     if (body == null) return AiResponse.Json(400, Err(400, "bad_json"));
     if (path == "/ai/host/stop" || path == "/ai/host/uninstall") {
       // the page asks twice; the body must also carry the matching confirmation word
@@ -537,6 +537,7 @@ public static class PlanetAi {
     if (path.StartsWith("/ai/google/", StringComparison.Ordinal)) return GoogleRoute(path, body);
     if (path == "/ai/cloud") return Cloud(body);
     if (path == "/ai/cloud/parse") return CloudParse(body);
+    if (path == "/ai/cloud/doc") return CloudDoc(body);
     if (path == "/ai/transcribe") return Transcribe(body);
     return AiResponse.Json(404, Err(404, "not_found"));
   }
@@ -1242,6 +1243,53 @@ public static class PlanetAi {
         if (status == 429) lock (sync) pausedUntil = DateTime.UtcNow.AddMinutes(1);
         if (status == 0 || status == 401 || status == 403) break;
       } catch { Log("parse.fail error"); status = 502; }
+    }
+    return AiResponse.Json(503, Err(503, FailCode(status)));
+  }
+  // 文件（開會通知單、行程表）裡要登記的行程：只回傳 items，由對話視窗做確認卡，使用者按確定才寫入
+  static AiResponse CloudDoc(Dictionary<string, object> body) {
+    string key; bool on; lock (sync) on = Bool("cloudCalendar");
+    if (!on || !CloudReady(out key)) { Log("doc.blocked"); return AiResponse.Json(403, Err(403, "cloud_disabled")); }
+    string text = S(body, "text") ?? "", ask = S(body, "ask") ?? "", name = S(body, "name") ?? "";
+    if (text.Trim().Length < 4 || text.Length > 20000 || ask.Length > 300 || name.Length > 80) return AiResponse.Json(400, Err(400, "bad_text"));
+    if (!Allow("parse", 10, 300)) { Log("doc.local_limit"); return AiResponse.Json(429, Err(429, "rate_limited")); }
+    int hidden = 0;
+    var now = DateTime.Now; string[] week = { "日", "一", "二", "三", "四", "五", "六" };
+    string sys = "你是行程擷取器，只輸出一個 JSON 物件，不要任何其他文字。從使用者附上的文件找出「要登記到行事曆的行程」，輸出：" +
+      "{\"intent\":\"add\",\"items\":[{\"date\":\"YYYY-MM-DD\",\"time\":\"HH:MM 或空字串\",\"title\":\"簡潔的行程名稱\"}]}；找不到就回 {\"intent\":\"none\",\"items\":[]}。" +
+      "規則：民國年加 1911 換成西元（115年＝2026年）；沒寫年份的月日取今天以後最近的那一天；上午／下午換成 24 小時制；「10時至12時」只取開始時間；" +
+      "連續幾天的活動每天一筆；發文日期、發文字號、截止日期、報名期限、出生日期等不是行程，不要列出。" +
+      "title 用臺灣繁體中文、2 到 20 個字，用會議名稱或主旨（去掉「召開」「檢送」「開會通知」這類字），地點重要且字數夠時可放在括號裡。" +
+      "使用者若指定只要某些行程（例如只要我們單位的、只要 12 月的），就只列那些。最多 31 筆。今天是 " + now.ToString("yyyy-MM-dd") + "（星期" + week[(int)now.DayOfWeek] + "）。";
+    var messages = new List<object>();
+    var m0 = new Dictionary<string, object>(); m0["role"] = "system"; m0["content"] = sys; messages.Add(m0);
+    var m1 = new Dictionary<string, object>(); m1["role"] = "user";
+    m1["content"] = "檔名：" + Redact(name, ref hidden) + "\n我的指示：" + Redact(ask.Length > 0 ? ask : "把裡面的行程登記到行事曆", ref hidden) + "\n---- 文件內容 ----\n" + Redact(text, ref hidden); messages.Add(m1);
+    var models = Models(key, AllowChat);
+    if (models.Count == 0) return AiResponse.Json(503, Err(503, "model_unavailable"));
+    int status = 0;
+    for (int attempt = 0; attempt < models.Count && attempt < 2; attempt++) {
+      var p = new Dictionary<string, object>();
+      p["model"] = models[attempt]; p["messages"] = messages; p["temperature"] = 0; p["max_completion_tokens"] = 2000;
+      if (models[attempt].StartsWith("openai/", StringComparison.Ordinal)) p["reasoning_effort"] = "low";
+      var fmt = new Dictionary<string, object>(); fmt["type"] = "json_object"; p["response_format"] = fmt;
+      try {
+        var req = GroqRequest(GroqUrl, key, 40000); req.ContentType = "application/json";
+        var answer = json.Deserialize<Dictionary<string, object>>(Send(req, Encoding.UTF8.GetBytes(json.Serialize(p))));
+        var choices = answer == null || !answer.ContainsKey("choices") ? null : answer["choices"] as System.Collections.IList;
+        var first = choices == null || choices.Count == 0 ? null : choices[0] as Dictionary<string, object>;
+        var msg = first == null || !first.ContainsKey("message") ? null : first["message"] as Dictionary<string, object>;
+        var clean = CleanParse(msg == null ? null : S(msg, "content"));
+        if (clean == null || ((string)clean["intent"] != "add" && (string)clean["intent"] != "none")) { Log("doc.bad_reply"); status = 502; continue; }
+        Log("doc.ok " + ((ArrayList)clean["items"]).Count);
+        return AiResponse.Json(200, json.Serialize(clean));
+      } catch (System.Net.WebException e) {
+        var res = e.Response as System.Net.HttpWebResponse;
+        status = res != null ? (int)res.StatusCode : 0;
+        Log("doc.fail " + (status == 0 ? "network" : status.ToString()));
+        if (status == 429) lock (sync) pausedUntil = DateTime.UtcNow.AddMinutes(1);
+        if (status == 0 || status == 401 || status == 403) break;
+      } catch { Log("doc.fail error"); status = 502; }
     }
     return AiResponse.Json(503, Err(503, FailCode(status)));
   }

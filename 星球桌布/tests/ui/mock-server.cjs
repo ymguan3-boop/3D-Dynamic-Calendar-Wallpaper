@@ -6,7 +6,7 @@ const root = path.join(__dirname, '..', '..', 'dist', '小公主AI-Lite-安裝�
 const cs = fs.readFileSync(path.join(__dirname, '..', '..', 'installer', 'PlanetAi.cs'), 'utf8');
 const m = cs.match(/Content-Security-Policy: (default-src[\s\S]*?)\\r\\nX-Frame-Options/);
 const CSP = m[1].replace(/" \+\s*\r?\n\s*"/g, '');
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream', '.gz': 'application/gzip', '.png': 'image/png', '.json': 'application/json' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream', '.gz': 'application/gzip', '.png': 'image/png', '.json': 'application/json', '.bcmap': 'application/octet-stream' };
 const state = { cloud: false, stt: false, calls: [] };
 http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
@@ -23,6 +23,7 @@ http.createServer((req, res) => {
       if (url === '/ai/calendar/propose') return json({ confirmToken: 'mock' + Date.now() });
       if (url === '/ai/cloud') return setTimeout(() => json({ reply: state.reply || '這是測試用的假回覆喔【1†x】。', searched: !!body.search }), state.delay || 0);   // delay：測試「思考中」
       if (url === '/ai/transcribe') return json({ text: '今天天气如何' });
+      if (url === '/ai/cloud/doc') return state.docItems ? json({ intent: 'add', items: state.docItems }) : send(503, JSON.stringify({ error: { code: 'groq_unavailable' } }), 'application/json');
       if (url === '/ai/voice') return json({ start: false });
       // 記憶：記憶體內的假資料（只為測試頁面流程）
       state.mem ||= [];

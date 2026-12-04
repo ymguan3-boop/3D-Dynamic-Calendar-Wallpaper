@@ -2,6 +2,7 @@
 // 行事曆相關一律走本機（L1）：解析 → 向本機服務取得確認權杖 → 使用者確認 → 本機服務寫入。
 // 非行事曆聊天依模式：公務模式只用 L1 情境模板；裝置端／個人模式在可用時才交給 L2／L3，且不給任何系統操作權。
 // 回覆契約：{ reply, emotion, gesture, action, event?, events?, confirm?, choices?, source }
+import { findDocEvents } from './doc-events.js';
 import { classify, normalize, describeDate, describeTime, ymd, WEEK_NAME, parseCareSlots, describeCareSlots } from './local-intent.js';
 
 export const ACTIONS = ['none', 'calendar_query', 'calendar_add', 'calendar_update', 'calendar_delete'];
@@ -578,10 +579,33 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     return R(greeting(), 'happy', { gesture: 'wave', proactive: true });
   }
 
-  // 「＋」附上圖片或文字檔請她看：只在 Groq 模式，直接交給 Groq，不走行程判斷
+  // 「＋」附上檔案並說要登記行程：Groq 模式請 Groq 從整份文件找行程（失敗就改用本機規則），本機模式直接用本機規則；
+  //  一律先出確認卡，使用者按「確認」才寫進行事曆
+  const DOC_SCHED = /登記|登记|排進|排进|加入|加到|放進|放进|記到|记到|建立|新增|匯入|导入|行程|行事曆|行事历|日程|開會|开会/;
+  async function docSchedule(text, attach, m) {
+    const cloudOk = m.mode === 'personal' && m.cloud && m.cloudCalendar !== false && api.docEvents;
+    let events = [], groq = false;
+    if (cloudOk) {
+      try {
+        const g = await api.docEvents({ text: attach.text, ask: String(text || '').slice(0, 300), name: attach.name });
+        events = (g?.items || []).filter(it => it && /^\d{4}-\d{2}-\d{2}$/.test(it.date) && it.title).map(it => ({ date: it.date, time: it.time || '', title: it.title }));
+        groq = events.length > 0;
+      } catch { /* 改用本機規則 */ }
+    }
+    if (!events.length) events = findDocEvents(attach.text, now(), attach.name).events;
+    const nm = `「${attach.name}」`;
+    if (!events.length) return R(`我在${nm}裡沒有找到寫了日期的行程耶。可以跟我說是哪一天、幾點、什麼事，我幫你登記。`, 'wow');
+    if (events.length > 31) events = events.slice(0, 31);
+    const r = events.length === 1 ? await addFlow({ ...events[0], issues: [] }) : await batchFlow({ events, notes: [] });
+    const lead = `我${groq ? '請 Groq 幫忙' : ''}從${nm}找到 ${events.length} 個行程${cloudOk && !groq ? '（Groq 這次沒有回應，我先用自己的方法找的，日期請再看一下）' : ''}，`;
+    return r && r.confirm ? { ...r, reply: lead + r.reply, ...(groq ? { source: 'L3', groq: true } : {}) } : r;
+  }
+  // 「＋」附上圖片或檔案請她看：問內容只在 Groq 模式，直接交給 Groq；要登記行程的走 docSchedule
   async function askAbout(text, attach) {
     const m = await currentMode();
-    if (m.mode !== 'personal' || !m.cloud || !api.cloud) return R('看圖片和檔案要先開啟 Groq AI 喔！到管理視窗的「對話」選 Groq AI 就可以了。', 'wow');
+    const cloud = m.mode === 'personal' && m.cloud && api.cloud;
+    if (attach.kind === 'text' && (DOC_SCHED.test(String(text || '')) || !cloud)) return docSchedule(text, attach, m);
+    if (!cloud) return R('看圖片和檔案要先開啟 Groq AI 喔！到管理視窗的「對話」選 Groq AI 就可以了。', 'wow');
     const q = String(text || '').trim().slice(0, 1000) || (attach.kind === 'image' ? '請幫我看看這張圖片，說明一下內容。' : '請幫我看看這個檔案，整理重點給我。');
     const r = await cloudReply(q, attach);
     if (!r.failed) return r;

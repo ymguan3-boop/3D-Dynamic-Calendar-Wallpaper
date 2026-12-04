@@ -117,8 +117,8 @@
   <div id="live"></div>
   <div id="attachBar" hidden><img id="attachImg" alt="" hidden><span class="name" id="attachName"></span><button type="button" id="attachDrop" title="不附了">✕</button></div>
   <form id="form" autocomplete="off">
-    <input type="file" id="attachFile" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,.txt,.md,.csv,.tsv,.json,.log,.xml,.html,.htm,.ini,.srt">
-    <button type="button" class="btn" id="plus" title="附上圖片或文字檔，請小公主看看（Groq 模式；也可以直接貼上或拖曳圖片）">＋</button>
+    <input type="file" id="attachFile" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,.pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.md,.markdown,.csv,.tsv,.json,.log,.xml,.html,.htm,.ini,.srt">
+    <button type="button" class="btn" id="plus" title="附上圖片或檔案（PDF、Word、Excel…），請小公主看看或幫你登記裡面的行程">＋</button>
     <button type="button" class="btn" id="mic" title="按住說話（最長 30 秒），放開送出；按 Esc 取消">🎙 按住說話</button>
     <input id="text" maxlength="1000" placeholder="跟小公主說話，例如：明天有什麼行程？">
     <button class="btn red" id="send">送出</button>
@@ -129,6 +129,7 @@
 import { createPrincessAI, URL_RX, speakable } from '/ai/lib/princess-ai.js';
 import { correctAsr } from '/ai/lib/local-intent.js';
 import { splitSentences } from '/ai/lib/tts-frontend.js';
+import { readDocText, DOC_EXT } from '/ai/lib/doc-text.js';
 
 const SESSION = '__PLANET_SESSION__';
 const H = { 'X-Planet-Session': SESSION, 'Content-Type': 'application/json' };
@@ -164,7 +165,8 @@ async function refreshStatus() {
   // A failed status poll gives this request offline permissions without resetting the conversation.
   try { status = await call('/ai/status'); } catch { return { mode:'official', settings:{} }; }
   { const on = status?.mode === 'personal' && !!status.cloudAllowed && !!status.cloudConfigured, p = document.getElementById('plus');
-    if (p) { p.classList.toggle('off', !on); p.setAttribute('aria-disabled', String(!on)); p.title = on ? '附上圖片或文字檔，請小公主看看（也可以直接貼上或拖曳圖片）' : '要先開啟 Groq AI 才能看圖片和檔案'; } }
+    if (p) p.title = on ? '附上圖片或檔案（PDF、Word、Excel、md…），請小公主看看，或說「幫我登記裡面的行程」（也可以直接貼上或拖曳）'
+      : '本機模式：附上開會通知單或行程表（PDF、Word、Excel、md…），小公主幫你找出行程登記（看圖片、問檔案內容要開 Groq AI）'; }
   if (status.mode !== 'personal' && lastMode === 'personal') {
     for (const c of cloudAborts) c.abort();
     ai.forgetChat();
@@ -189,6 +191,7 @@ const ai = createPrincessAI({
     propose: b => call('/ai/calendar/propose', b),
     // Groq 模式：把你說的那一句整理成日期、時間、行程名稱（只送這句話，寫入前仍要你確認）
     cloudParse: text => call('/ai/cloud/parse', { text }),
+    docEvents: b => call('/ai/cloud/doc', b),
     // 「自訂」主動問候：使用者喜歡被關心的時段（存在本機服務，桌布照這個時間問候）
     careSlots: slots => call('/ai/settings', { careEvery: -1, careSlots: slots, careAsk: false }),
     async commit(b) {
@@ -491,7 +494,7 @@ function send(text) {
   touchFamiliarity();
   run(() => ai.handle(text));
 }
-/* ---------- 「＋」附上圖片或文字檔（只在 Groq 模式；圖片先在本機縮小，不另外安裝任何套件） ---------- */
+/* ---------- 「＋」附上圖片或檔案（圖片與問內容要 Groq；本機模式只收文件來找行程。PDF／Word／Excel 在瀏覽器裡讀成文字） ---------- */
 let pendingAttach = null;
 const TEXT_EXT = /\.(txt|md|csv|tsv|json|log|xml|html?|ini|srt)$/i;
 function clearAttach() { pendingAttach = null; $('attachBar').hidden = true; $('attachImg').hidden = true; $('attachImg').removeAttribute('src'); $('attachFile').value = ''; }
@@ -510,31 +513,37 @@ function herSay(t) { add('her', t); }
 async function pickAttach(file) {
   if (!file || busy) return;
   try { await refreshStatus(); } catch {}
-  if (!groqOn()) return herSay(GROQ_NEEDED);
   const name = (file.name || '貼上的圖片').slice(0, 80);
+  if (!groqOn() && !DOC_EXT.test(name)) return herSay(GROQ_NEEDED);
   try {
     if (/^image\//.test(file.type)) {
       if (file.size > 25e6) return herSay('這張圖片太大了，可以換小一點的嗎？');
       const data = await shrinkImage(file);
       pendingAttach = { kind: 'image', name, data, preview: data };
       $('attachImg').src = data; $('attachImg').hidden = false;
-    } else if (TEXT_EXT.test(name) || /^text\//.test(file.type)) {
-      if (file.size > 2e6) return herSay('這個檔案太大了，可以只貼重要的那一段給我嗎？');
-      let text = await file.text(); const cut = text.length > 20000; if (cut) text = text.slice(0, 20000);
-      if (!text.trim()) return herSay('這個檔案是空的耶。');
+    } else if (DOC_EXT.test(name) || TEXT_EXT.test(name) || /^text\//.test(file.type)) {
+      if (file.size > (TEXT_EXT.test(name) ? 2e6 : 20e6)) return herSay('這個檔案太大了，可以只貼重要的那一段給我嗎？');
+      $('attachName').textContent = '📄 ' + name + '　讀取中…'; $('attachImg').hidden = true; $('attachBar').hidden = false;
+      const { text, cut } = await readDocText(file);
+      if (!text.trim()) { clearAttach(); return herSay(/\.pdf$/i.test(name) ? '這份 PDF 裡讀不到文字耶，可能是掃描的圖片。可以截圖給我看（要開 Groq），或把日期和事情打給我。' : '這個檔案是空的耶。'); }
       pendingAttach = { kind: 'text', name, text, cut };
       $('attachImg').hidden = true;
-    } else return herSay('目前我只看得懂圖片和純文字檔（txt、csv、md…）喔。PDF 或 Word 可以先截圖，或把文字貼給我。');
-  } catch { return herSay('這個檔案我打不開耶，換一個試試看好嗎？'); }
-  $('attachName').textContent = (pendingAttach.kind === 'image' ? '🖼 ' : '📄 ') + name + (pendingAttach.cut ? '（太長了，只看前 2 萬字）' : '') + '　想問什麼可以打在下面，直接按「送出」也可以';
+    } else return herSay('這種檔案我還看不懂耶。我看得懂 PDF、Word（docx）、Excel（xlsx）、PowerPoint（pptx）、md、txt、csv 和圖片喔。');
+  } catch { clearAttach(); return herSay('這個檔案我打不開耶，換一個試試看好嗎？（加密或損壞的檔案我讀不了）'); }
+  $('attachName').textContent = (pendingAttach.kind === 'image' ? '🖼 ' : '📄 ') + name + (pendingAttach.cut ? '（太長了，只看前 2 萬字）' : '') +
+    (groqOn() ? '　想問什麼可以打在下面；要登記裡面的行程就說「幫我登記行程」' : '　直接按「送出」，我會找出裡面的行程讓你確認後登記');
   $('attachBar').hidden = false; $('text').focus();
 }
 // 沒開 Groq 時，按「＋」就先提醒（不必等選完檔案才知道不能看）
-const GROQ_NEEDED = '看圖片和檔案要先開啟 Groq AI 才能辨識喔！請到管理視窗的「對話」選「Groq AI」，開好再按一次「＋」。';
+const GROQ_NEEDED = '看圖片要先開啟 Groq AI 才能辨識喔！請到管理視窗的「對話」選「Groq AI」，開好再按一次「＋」。（本機模式可以附上 PDF、Word、Excel 這類文件，我幫你找出裡面的行程登記）';
 const groqOn = () => status?.mode === 'personal' && !!status.cloudAllowed && !!status.cloudConfigured;
 $('plus').onclick = () => {
   if (busy) return;
-  if (!groqOn()) { herSay(GROQ_NEEDED); refreshStatus().catch(() => {}); return; }
+  if (!groqOn()) {           // 本機模式：只收文件（不會離開這台電腦），用來找行程登記
+    $('attachFile').accept = '.pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.md,.markdown,.csv,.tsv';
+    $('attachFile').click(); refreshStatus().catch(() => {}); return;
+  }
+  $('attachFile').accept = 'image/png,image/jpeg,image/webp,image/gif,image/bmp,.pdf,.docx,.xlsx,.xlsm,.pptx,.txt,.md,.markdown,.csv,.tsv,.json,.log,.xml,.html,.htm,.ini,.srt';
   // 第一次使用先說明：圖片或檔案內容會送到 Groq，圖片裡的個資無法自動遮蔽
   let ok = false; try { ok = localStorage.getItem('princess-attach-ok') === '1'; } catch {}
   if (!ok) {
