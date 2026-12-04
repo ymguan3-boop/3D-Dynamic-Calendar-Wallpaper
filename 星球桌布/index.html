@@ -251,19 +251,21 @@ const srcOf = id => { const el = document.getElementById(id); return el ? el.tex
 const blobUrl = code => URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
 const _src = srcOf('three-src');
 const EMBED = _src.length > 10000;
-let THREE, GLTFLoader, createPrincess, princessGLB, cartGLB;
+let THREE, GLTFLoader, mergeGeometries, createPrincess, princessGLB, cartGLB;
 if (EMBED) {
   const threeUrl = blobUrl(_src);                       // 所有模組共用同一份 three.js
   THREE = await import(threeUrl);
   const toThree = code => code.replace(/from\s*['"]three['"]/g, `from '${threeUrl}'`);
   const bguUrl = blobUrl(toThree(srcOf('bgu-src')));
   ({ GLTFLoader } = await import(blobUrl(toThree(srcOf('gltf-src')).replace(/['"]\.\.\/utils\/BufferGeometryUtils\.js['"]/g, `'${bguUrl}'`))));
+  ({ mergeGeometries } = await import(bguUrl));
   ({ createPrincess } = await import(blobUrl(srcOf('rig-src'))));
   princessGLB = Uint8Array.from(atob(srcOf('glb-src').trim()), c => c.charCodeAt(0)).buffer;
   cartGLB = Uint8Array.from(atob(srcOf('cart-src').trim()), c => c.charCodeAt(0)).buffer;
 } else {
   THREE = await import('three');
   ({ GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'));
+  ({ mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js'));
   ({ createPrincess } = await import('./princess-rig.js'));
   princessGLB = await (await fetch('models/princess.glb')).arrayBuffer();
   cartGLB = await (await fetch('models/icecream-cart.glb')).arrayBuffer();
@@ -368,6 +370,7 @@ renderer.toneMappingExposure = 1.05;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;                  // 影子由每幀迴圈決定何時重算
 document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -1732,6 +1735,17 @@ function roadSpot() {
   return ringPt(rings[ri], rand(0, Math.PI * 2), (Math.random() < .5 ? -1 : 1) * rings[ri].w * .63);
 }
 function onRoad(d) { return THEME === 'cny' && cnyRings().some((rg, i) => i > 0 && Math.abs(ringOff(rg, d)) < rg.w * .9); }
+// 交叉路口的優先順序：數字越小越優先（已在路口裡＝0、離路口越近越小、等紅燈的排到後面）
+function roadPrio(c, otherRi) {
+  const rings = cnyRings(), rr = R * rings[c.ri].r; let best = Infinity;
+  for (const x of cnyCrosses()) {
+    if (!((x.i === c.ri && x.j === otherRi) || (x.j === c.ri && x.i === otherRi))) continue;
+    const d = wrapA(((x.i === c.ri ? x.thI : x.thJ) - c.th) * -c.sgn) * rr;
+    if (Math.abs(d) < Math.abs(best)) best = d;
+  }
+  const v = best < -.3 ? 99 : Math.max(0, best);
+  return v + (c.held ? 50 : 0);
+}
 function updRoad(c, dt, t) {
   const rings = cnyRings();
   if (c.ri == null) {                                          // 第一次：找最近的車道與行車方向
@@ -1741,12 +1755,14 @@ function updRoad(c, dt, t) {
   const rg = rings[c.ri], rr = R * rg.r;
   let want = c.speed;
   const laneOffset = c.sgn * rg.w * .63;
+  let lightWant = want;
   if (cnyLightState(c.ri, t) !== 'g') for (const x of cnyCrosses()) {
     if (x.i !== c.ri && x.j !== c.ri) continue;
     const other = rings[x.i === c.ri ? x.j : x.i], thx = x.i === c.ri ? x.thI : x.thJ;
     const ahead = wrapA((thx - c.th) * -c.sgn) * rr - other.w * R - .1;     // 到停止線的距離
-    if (ahead > -.02 && ahead < .3) want = Math.min(want, Math.max(0, ahead) * 1.2);
+    if (ahead > -.02 && ahead < .3) lightWant = want = Math.min(want, Math.max(0, ahead) * 1.2);
   }
+  c.held = lightWant < c.speed * .5;                             // 正在等紅燈的車不搶路口
   for (const o of creatures) {
     if (o.kind === 'ground') {
       const ahead = wrapA((ringTh(rg, o.dir) - c.th) * -c.sgn) * rr;
@@ -1762,7 +1778,19 @@ function updRoad(c, dt, t) {
   c.v += (want - c.v) * Math.min(1, dt * 2.5);
   c.v = Math.min(c.v, want);
   const proposed = ringPt(rg, c.th - c.sgn * c.v * dt / rr, laneOffset);
-  if (creatures.some(o => o !== c && (o.kind === 'ground' || (o.kind === 'road' && o.ri !== c.ri)) && arc(proposed, o.dir) < .41 && arc(proposed, o.dir) < arc(c.dir, o.dir))) c.v = 0;
+  // 交叉車道的車：離路口近（或已在路口裡）的先走，等紅燈的不搶；同時被擋太久就直接通過，避免互相等到天荒地老
+  let blockedByCar = false;
+  for (const o of creatures) {
+    if (o === c || (o.kind !== 'ground' && (o.kind !== 'road' || o.ri === c.ri))) continue;
+    const da = arc(proposed, o.dir); if (da >= .41 || da >= arc(c.dir, o.dir)) continue;
+    if (o.kind === 'ground') { c.v = 0; continue; }
+    if (c.pass > 0) continue;
+    const pc = roadPrio(c, o.ri), po = roadPrio(o, c.ri);
+    if (pc > po + 1e-3 || (Math.abs(pc - po) <= 1e-3 && c.id > o.id)) { c.v = 0; blockedByCar = true; }
+  }
+  if (c.pass > 0) c.pass -= dt;
+  c.stuck = blockedByCar ? (c.stuck || 0) + dt : 0;
+  if (c.stuck > 5) { c.stuck = 0; c.pass = 2; }
   c.th -= c.sgn * c.v / rr * dt;                               // 靠右行駛：側向偏移 +sgn 的那一側往前
   ringPt(rg, c.th, laneOffset, c.dir);
   c.fwd.copy(ringTan(rg, c.th)).multiplyScalar(-c.sgn); ortho(c);
@@ -1901,6 +1929,68 @@ function updTheme(dt, t) {
 }
 
 /* 套用造型：地形、水面、場景、障礙物、蝴蝶的花 */
+/* ---------- 靜態場景合併（效能）：同一材質、同陰影設定的靜止網格合成一個，大幅減少每幀的繪製次數與矩陣計算 ---------- */
+const _bakeM = new THREE.Matrix4();
+// unify：不透明、無貼圖、不發光的材質改用頂點顏色＋同一個材質，可以合得更少（居民用）
+const _bakeC = new THREE.Color(), _bakeS = new THREE.Vector3();
+function bake(root, skip = new Set(), unify = false) {
+  if (!mergeGeometries || !root) return 0;
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), buckets = new Map();
+  let uni = null;
+  const skipped = o => { for (let p = o; p && p !== root; p = p.parent) if (skip.has(p)) return true; return false; };
+  root.traverse(o => {
+    if (o === root || !(o.isMesh || o.isLineSegments) || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material) || !o.visible || o.userData.noBake || skipped(o)) return;
+    let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
+    g.morphAttributes = {}; g.clearGroups(); g.applyMatrix4(_bakeM.multiplyMatrices(inv, o.matrixWorld));
+    let mat = o.material, cast = o.castShadow;
+    if (unify && o.isMesh && mat.isMeshStandardMaterial && !mat.map && !mat.transparent && !mat.vertexColors && mat.emissive.getHex() === 0) {
+      _bakeC.copy(mat.color); const n = g.attributes.position.count, col = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { col[i * 3] = _bakeC.r; col[i * 3 + 1] = _bakeC.g; col[i * 3 + 2] = _bakeC.b; }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.deleteAttribute('uv');
+      mat = uni || (uni = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .7, metalness: .05 }));
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      if (g.boundingSphere.radius * o.matrixWorld.getMaxScaleOnAxis() / root.matrixWorld.getMaxScaleOnAxis() < .015) cast = false;   // 眼睛這類小零件不產生影子
+    }
+    const key = [mat.uuid, o.isLineSegments ? 'L' : 'M', cast, o.receiveShadow, o.renderOrder, Object.keys(g.attributes).sort().join()].join('|');
+    if (!buckets.has(key)) buckets.set(key, { mat, line: !!o.isLineSegments, cast, recv: o.receiveShadow, order: o.renderOrder, geos: [], objs: [] });
+    const b = buckets.get(key); b.geos.push(g); b.objs.push(o);
+  });
+  const victims = new Set(); let saved = 0;
+  for (const b of buckets.values()) {
+    if (b.objs.length < 2 && b.mat === b.objs[0].material) { b.geos.forEach(g => g.dispose()); continue; }
+    const merged = mergeGeometries(b.geos, false); b.geos.forEach(g => g.dispose());
+    if (!merged) continue;
+    merged.computeBoundingSphere();
+    const m = b.line ? new THREE.LineSegments(merged, b.mat) : new THREE.Mesh(merged, b.mat);
+    m.castShadow = b.cast; m.receiveShadow = b.recv; m.renderOrder = b.order; m.name = 'baked';
+    root.add(m); b.objs.forEach(o => victims.add(o)); saved += b.objs.length - 1;
+  }
+  for (const o of victims) {
+    for (const ch of [...o.children]) if (!victims.has(ch)) root.attach(ch);          // 不合併的子物件留在原位
+    o.removeFromParent();
+  }
+  return saved;
+}
+// 主題裡會動的物件（旗子、火車、雪、舞龍舞獅……）不合併；群組本身與 101 塔身只是參考位置，不算會動
+function bakeTheme(T) {
+  const dyn = new Set(), visit = (v, key) => {
+    if (!v || typeof v !== 'object' || key === 'group' || key === 'tower') return;
+    if (v.isObject3D) { dyn.add(v); return; }
+    if (v.isMaterial || v.isTexture || v.isBufferGeometry) return;
+    if (Array.isArray(v)) v.forEach(x => visit(x)); else if (Object.getPrototypeOf(v) === Object.prototype) for (const [k, x] of Object.entries(v)) visit(x, k);
+  };
+  visit(themeFx);
+  let saved = bake(T.group, dyn);
+  const P = themeFx.parade;                                         // 舞龍舞獅：每一節、每顆獅頭內部是剛體，各自合併
+  if (P && T.group && P.segs?.[0]?.g.parent === T.group) {
+    for (const s of P.segs) { saved += bake(s.body); saved += bake(s.who, new Set(s.who.userData.legs)); }
+    saved += bake(P.pw, new Set(P.pw.userData.legs));
+    for (const L of P.lions) { saved += bake(L.head); saved += bake(L.g, new Set([L.head, ...L.legs])); }
+  }
+  return saved;
+}
 function applyTheme(id) {
   if (!THEMES[id]) id = 'classic';
   THEME = id;
@@ -1908,7 +1998,7 @@ function applyTheme(id) {
   const T = THEMES[id];
   if (id !== 'cny' && themeFx.cnyText?.live) { scene.remove(themeFx.cnyText.live.holder); themeFx.cnyText.live = null; }
   shapeGround();
-  if (!T.built) { T.build(T); T.built = true; }
+  if (!T.built) { T.build(T); T.built = true; const n = bakeTheme(T); if (n) console.info(`[效能] ${id} 合併了 ${n} 個靜止物件`); }
   classicDecor.visible = id === 'classic';
   for (const [k, t] of Object.entries(THEMES)) if (t.group) t.group.visible = k === id;
   water.visible = !!T.water;
@@ -2525,6 +2615,10 @@ function addCreature(type, dir, silent, look) {
   const hex = vi >= RGB_VARIANT ? vi - RGB_VARIANT : PALETTE[type][vi % PALETTE[type].length];
   p.tint.color.setHex(hex);
   if (type === 'butterfly') p.tint.emissive.copy(p.tint.color);
+  // 效能：居民身上不會動的零件合併成少數幾個網格；頭、腳、尾巴、翅膀、輪子與鞭炮火花照常動畫
+  { const moving = [p.head, p.tail, p.tongue, p.string, p.spark, ...(p.legs || []), ...(p.wings || []), ...(p.wheels || [])].filter(Boolean);
+    if (p.root) bake(p.root, new Set(moving), true);
+    for (const part of moving) if (part !== p.tongue && part !== p.spark) bake(part, new Set([p.tongue, p.spark].filter(Boolean)), true); }
   const k = SIZE_K[type] || 1;
   p.bh *= size * k;
   const c = {
@@ -3683,6 +3777,9 @@ function readRate() {
 }
 readRate();
 addEventListener('storage', e => { if (e.key === FPS_KEY || e.key === null) readRate(); });
+// 開發檢查用：index.html?debug 會把場景物件掛到 window，方便量測各類物件的繪製成本
+if (PARAMS.has('debug')) window.__dbg = { scene, renderer, camera, THEMES, creatures, prince, planet, classicDecor, THREE };
+let shadowTick = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   if (framePeriod) {
@@ -3726,6 +3823,8 @@ function frame(now) {
   updTheme(dt, time);
   updMeteors(dt);
   updateBubbles(dt);
+  shadowTick = (shadowTick + 1) % 2;
+  if (dt > .025 || shadowTick === 0) renderer.shadowMap.needsUpdate = true;   // 40 fps 以上隔一幀重算影子
   renderer.render(scene, camera);
 }
 requestAnimationFrame(frame);
