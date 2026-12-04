@@ -1060,14 +1060,14 @@ public static class PlanetAi {
 
   static List<object> History(Dictionary<string, object> body) {
     var list = new List<object>(); object raw;
-    if (!body.TryGetValue("history", out raw) || !(raw is ArrayList)) return list;
-    foreach (var item in (ArrayList)raw) {
+    if (!body.TryGetValue("history", out raw) || !(raw is IList)) return list;
+    foreach (var item in (IList)raw) {
       var d = item as Dictionary<string, object>; string role = S(d, "role"), content = S(d, "content");
       if ((role != "user" && role != "assistant") || string.IsNullOrEmpty(content)) continue;
       if (content.Length > 1000) content = content.Substring(0, 1000);
       var m = new Dictionary<string, object>(); m["role"] = role; m["content"] = content; list.Add(m);
     }
-    if (list.Count > 8) list.RemoveRange(0, list.Count - 8);
+    if (list.Count > 16) list.RemoveRange(0, list.Count - 16);
     return list;
   }
 

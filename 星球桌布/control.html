@@ -220,6 +220,13 @@
       <button class="opt" data-disp="all" data-art="display-all">同時顯示</button>
     </div>
     <div class="note">切換後約 3 秒生效，桌布會自動配合各螢幕的解析度。只有一個螢幕時一律顯示在主螢幕。</div>
+    <div class="ttl" style="margin-top:16px"><label for="frameRate">桌布幀率（FPS）</label></div>
+    <select id="frameRate" style="font:inherit;color:inherit;padding:6px;border-radius:6px">
+      <option value="30">30 FPS・省電</option>
+      <option value="60">60 FPS・流暢</option>
+      <option value="0" selected>跟隨螢幕更新率</option>
+    </select>
+    <div class="note">套用到所有桌布畫面。幀率越高，轉動越流暢，也越耗電。</div>
     <div class="ttl" style="margin-top:16px">關閉與移除</div>
     <div class="row">
       <button class="btn cream" id="hostStop">關閉小公主桌布並還原原本的桌布</button>
@@ -242,12 +249,12 @@
     </fieldset>
     <div class="note" id="planetNote">換星球時居民會歸 0，請在新的星球上重新新增。每個星球最多 30 位居民。</div>
     <div class="grid">
-      <button class="tile" data-add="fox"><span>狐狸</span></button>
-      <button class="tile" data-add="sheep"><span>綿羊</span></button>
-      <button class="tile" data-add="snake"><span>小蛇</span></button>
+      <button class="tile" data-cny-exclude data-add="fox"><span>狐狸</span></button>
+      <button class="tile" data-cny-exclude data-add="sheep"><span>綿羊</span></button>
+      <button class="tile" data-cny-exclude data-add="snake"><span>小蛇</span></button>
       <button class="tile" data-add="bird"><span>小鳥</span></button>
       <button class="tile" data-add="butterfly"><span>蝴蝶</span></button>
-      <button class="tile" data-add="rabbit"><span>兔子</span></button>
+      <button class="tile" data-cny-exclude data-add="rabbit"><span>兔子</span></button>
       <button class="tile" data-add="unicorn" data-planet-only="fairy" hidden><span>獨角獸</span></button>
       <button class="tile" data-add="frog" data-planet-only="fairy" hidden><span>青蛙</span></button>
       <button class="tile" data-add="swan" data-planet-only="fairy" hidden><span>天鵝</span></button>
@@ -276,10 +283,10 @@
       <legend>小公主換裝</legend>
       <div class="outfit-options">
         <button type="button" data-outfit="classic" aria-pressed="true"><span>經典紫洋裝</span></button>
-        <button type="button" data-outfit="garden" aria-pressed="false"><span>綠洋裝・高馬尾</span></button>
+        <button type="button" data-outfit="garden" aria-pressed="false"><span>綠洋裝</span></button>
         <button type="button" data-outfit="swim" aria-pressed="false"><span>童話泳裝</span></button>
         <button type="button" data-outfit="xmas" aria-pressed="false"><span>聖誕洋裝</span></button>
-        <button type="button" data-outfit="qipao" aria-pressed="false"><span>新年旗袍・包包頭</span></button>
+        <button type="button" data-outfit="qipao" aria-pressed="false"><span>新年旗袍</span></button>
       </div>
     </fieldset>
     <label class="slider">自轉速度 <input id="spd" type="range" min="0" max="100" value="35"></label>
@@ -365,7 +372,7 @@
 <script src="calendar-export.js"></script>
 <script>
   const CMD_KEY = 'planet-wallpaper-cmds', STATE_KEY = 'planet-wallpaper-planet-v1', BEAT_KEY = 'planet-wallpaper-beat',
-        CAL_KEY = 'planet-wallpaper-calendar', DISPLAY_KEY = 'planet-wallpaper-display';
+        CAL_KEY = 'planet-wallpaper-calendar', DISPLAY_KEY = 'planet-wallpaper-display', FPS_KEY = 'planet-wallpaper-fps';
   const $ = id => document.getElementById(id);
   const HAS_SERVER = location.protocol === 'http:' && location.hostname === '127.0.0.1' && location.port === '47826';
   // 本機服務送出頁面時填入的工作階段金鑰（其他網站拿不到）
@@ -400,13 +407,23 @@
     postCommand(command).then(id => { change.id = id; }).catch(() => {
       if (pending.get(k) === change) pending.delete(k);
       toast('無法儲存，請確認桌布正在執行');
-      render(); showDisp();
+      render(); showDisp(); showRate();
     });
     return true;
   }
 
   /* ---------- 顯示螢幕 ---------- */
   const dispNames = { primary: '主螢幕', secondary: '副螢幕', all: '所有螢幕' };
+  function showRate() {
+    const n = read(FPS_KEY,0);
+    $('frameRate').value = String(n === 0 || !Number.isFinite(n) ? 0 : n <= 45 ? 30 : 60);
+  }
+  function applyRate(value) {
+    if (!write(FPS_KEY,value,{a:'fps',v:value})) { showRate(); toast('請先啟動桌布'); return; }
+    showRate(); toast(value ? '桌布幀率已設為 ' + value + ' FPS' : '桌布幀率跟隨螢幕');
+  }
+  $('frameRate').onchange = () => applyRate(Number($('frameRate').value));
+  showRate();
   function showDisp() {
     const m = read(DISPLAY_KEY, 'primary');
     document.querySelectorAll('[data-disp]').forEach(b => {
@@ -439,6 +456,7 @@
   function showPlanet(value) {
     planetButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.planet === value)));
     document.querySelectorAll('[data-planet-only]').forEach(b => { b.hidden = b.dataset.planetOnly !== value; });
+    document.querySelectorAll('[data-cny-exclude]').forEach(b => { b.hidden = value === 'cny'; });
   }
   planetButtons.forEach(b => b.onclick = () => {
     if (b.getAttribute('aria-pressed') === 'true') return;
@@ -587,7 +605,7 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
       const response = await fetch('/manager-state', { headers: managerHeaders });
       if (!response.ok) throw new Error('Wallpaper state unavailable');
       const next = await response.json();
-      const calendar = raw(CAL_KEY), display = raw(DISPLAY_KEY);
+      const calendar = raw(CAL_KEY), display = raw(DISPLAY_KEY), rate = raw(FPS_KEY);
       const sessionChanged = managerSession && managerSession !== next.session;
       if (sessionChanged) pending.clear();
       if (managerSession !== next.session) {
@@ -601,6 +619,7 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
       managerAlive = next.alive;
       if (calendar !== raw(CAL_KEY)) render();
       if (display !== raw(DISPLAY_KEY)) showDisp();
+      if (rate !== raw(FPS_KEY)) showRate();
     } catch (error) { managerAlive = false; requestedOutfit = null; }
     refresh();
     setTimeout(refreshManager, 650);
@@ -870,7 +889,7 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
   $('gOn').onchange = async () => { const r = await aiPost('/ai/settings', { gcalOn: $('gOn').checked }); toast(r.ok ? ($('gOn').checked ? '已開啟自動同步' : '已暫停自動同步') : '無法變更'); loadGoogle(); };
   loadGoogle();
   if (HAS_SERVER) setInterval(() => { if (!document.hidden && !$('calendarCard').hidden) loadGoogle(); }, 5000);
-  if (!HAS_SERVER) addEventListener('storage', e => { if (e.key === CAL_KEY) render(); if (e.key === DISPLAY_KEY) showDisp(); });
+  if (!HAS_SERVER) addEventListener('storage', e => { if (e.key === CAL_KEY) render(); if (e.key === DISPLAY_KEY) showDisp(); if (e.key === FPS_KEY) showRate(); });
 </script>
 </body>
 </html>

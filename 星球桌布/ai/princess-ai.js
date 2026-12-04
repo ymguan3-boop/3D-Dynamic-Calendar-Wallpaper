@@ -370,7 +370,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
   }
 
   // 雲端聊天的上下文：只放「聊天」的來回，行事曆內容永遠不放進來；閒置 10 分鐘就丟掉
-  let chat = [], chatAt = 0, lastSearch = false;
+  let chat = [], lastSearch = false, localTurn = null;
   // 本機模式聊天時，提醒可以開啟 Groq（同一段時間只提醒一次，免得每句都講）
   let groqHintAt = -Infinity;
   const canSuggestGroq = m => !!m && m.mode !== 'personal' && m.cloudAllowed !== false;
@@ -380,7 +380,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     groqHintAt = t;
     return '想跟我多聊一點的話，到管理視窗的「對話」開啟 Groq AI，我就能陪你聊各種話題喔！';
   }
-  const forgetChat = () => { chat = []; lastSearch = false; };
+  const forgetChat = () => { chat = []; lastSearch = false; localTurn = null; };
   const CLOUD_ERROR = {
     rate_limited: '我問得太快了，Groq 要我休息一下，大概一分鐘後再問我一次好嗎？',
     gateway_error: 'Groq 剛剛沒有回答成功，可以再問我一次嗎？',
@@ -391,16 +391,15 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     cloud_disabled: 'Groq AI 目前沒有開啟喔。'
   };
   async function cloudReply(text, attach) {
-    const t = now().getTime();
-    if (t - chatAt > 10 * 60e3) forgetChat();
+
     // 需要最新資料才上網搜尋；剛問完天氣又只回一個地名這類追問，沿用上一次的搜尋
     const search = !attach && (NEEDS_SEARCH.test(text) || (lastSearch && text.length <= 12 && /呢[？?]?$|^那|明天|後天|週末|[縣市區][？?]?$/.test(text)));
     try {
-      const reply = cleanReply(await api.cloud(text, { search, history: chat.slice(-8), ...(attach ? { attach } : {}) }));
+      const reply = cleanReply(await api.cloud(text, { search, history: chat.slice(-16), ...(attach ? { attach } : {}) }));
       if (!reply) throw new Error('gateway_error');
       // 聊天紀錄只記「附了什麼」，不重送圖片或整個檔案
       const said = attach ? `${attach.kind === 'image' ? '（附上一張圖片）' : `（附上檔案「${attach.name}」）`}${text}` : text;
-      chat = [...chat, { role: 'user', content: said }, { role: 'assistant', content: reply }].slice(-8); chatAt = t; lastSearch = search;
+      chat = [...chat, { role: 'user', content: said }, { role: 'assistant', content: reply }].slice(-16); lastSearch = search;
       return R(reply, 'talk', { source: 'L3', searched: search });
     } catch (e) { return { failed: CLOUD_ERROR[e.code || e.message] || '雲端現在沒有回應，等一下再問我一次好嗎？' }; }
   }
@@ -456,7 +455,13 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     return { ...r, reply: r.reply + '對了，你還沒跟我說喜歡我在什麼時候關心你耶，早上、中午還是晚上呢？' };
   };
   const pendingName = pd => pd.op === 'batch' ? '那幾個行程的變更' : pd.op === 'memdel' ? '忘記那件事' : `「${pd.event?.title || pd.events?.[0]?.title || '行程'}」${pd.events?.length > 1 ? `等 ${pd.events.length} 個行程` : ''}`;
-  async function handle(rawText) { return withCareLater(await handleInner(rawText)); }
+  async function handle(rawText) {
+    const result = withCareLater(await handleInner(rawText));
+    if (!result) return result;
+    const intent = classify(String(rawText), { now: now(), pending:false }).intent;
+    localTurn = {text:String(rawText).slice(0,1000), reply:result.reply, intent};
+    return result;
+  }
   async function handleInner(rawText) {
     const text = String(rawText || '').slice(0, 1000);
     const p = classify(text, { now: now(), pending: !!pending });
@@ -484,12 +489,14 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
       else { const r = await continueAsk(text, p); if (r) return r; }
     }
     // Groq 模式：行程句子先請 Groq 整理（日期、時間、簡潔的名稱），再走本機的確認流程
-    if (!isGeneralTask(p, text) && needsCloudParse(p, text)) {
+    const follow = /^(那|然後|所以|為什麼|为什么|繼續|接著|還有|再說|剛剛|你剛|好啊|可以啊|好呀|好喔|好[嗎吗]?[？?！!。]?$)/.test(text.trim());
+    const chatFollow = follow && (p.intent === 'unknown' || p.intent.startsWith('confirm_') || p.weakQuery || p.looseAdd || (chat.length && p.intent === 'calendar_query' && !/行程|日曆|活動/.test(text))) && !CAL_VERB.test(text);
+    if (!chatFollow && !isGeneralTask(p, text) && needsCloudParse(p, text)) {
       const g = await cloudCalendar(text, p);
       if (g) return g;
     }
     let m = null;
-    if (goesToCloud(p, text)) {
+    if (goesToCloud(p, text) || (chat.length && chatFollow)) {
       m = await currentMode();
       if (m.mode === 'personal' && m.cloud && api.cloud) {
         const r = await cloudReply(text);
@@ -497,6 +504,15 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
         // 雲端失敗：有本機回答的話題照本機回答；其他的照實說明原因，不假裝知道答案
         if (!LOCAL_FALLBACK.includes(p.intent)) return R(r.failed, 'sad');
       }
+    }
+    if (localTurn && chatFollow && !pending && !ask) {
+      if (/剛剛|剛才|再說一次|重說/.test(text)) return R(localTurn.reply);
+      if (localTurn.intent === 'story') {
+        const endings = ['狐狸把小石頭放到窗台上。那天晚上，牠有了自己的小星星。','後來我學會了那段旋律。現在牠唱第一句，我就接第二句。','天亮時，玫瑰把花瓣貼在玻璃上，給我留了一個小小的吻。','綿羊等了半天，下一個煙圈輕輕套在牠的角上，又飄走了。','那晚我想說的是：下次看見流星，我想和你一起數。','後來我畫了一張星圖，這樣陰天的晚上，我也找得到那顆星。'];
+        const story = STORIES.findIndex(s => localTurn.reply.startsWith(s));
+        if (story >= 0) return R(endings[story],'star');
+      }
+      return R('你想接著聊剛才的「' + localTurn.text.slice(0,40) + '」嗎？你想知道哪一部分？');
     }
     if (p.intent === 'care_times') { ask = null; return saveCareTimes(p.slots); }
     if (p.intent === 'memory_add') return memoryAdd(p.memText);
@@ -536,7 +552,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
     }
     const g = await generative(text);
     if (g) return g;
-    if (api.memory) {
+    if (api.memory && /記得|記過|說過|提過/.test(text)) {
       try {
         const hit = (await api.memory('recall', { q: text, k: 1 })).items?.[0];
         if (hit && hit.score >= 0.6) return R(`我記得你說過：「${hit.text}」。`, 'shy', { source: 'L1', memory: true });

@@ -71,7 +71,7 @@ function build(name, withAi) {
     '/*GLB_B64*/': fs.readFileSync(path.join(root, 'models', 'princess.glb')).toString('base64'),
     '/*CART_B64*/': fs.readFileSync(path.join(root, 'models', 'icecream-cart.glb')).toString('base64'),
     '/*EXPRESSION_B64*/': fs.readFileSync(path.join(assets, 'expressions.png')).toString('base64'),
-    '/*CNY_FACADE_B64*/': fs.readFileSync(path.join(assets, 'cny-facades.webp')).toString('base64'),
+    '/*FESTIVAL_ARCH_B64*/': fs.readFileSync(path.join(assets, 'festival-architecture.glb')).toString('base64'),   // 台灣節慶建築（Codex 製作）
     '/*NIGHT_MARKET_B64*/': JSON.stringify(fs.readdirSync(path.join(assets, 'night-market')).filter(f => f.endsWith('.glb')).sort().map(f => fs.readFileSync(path.join(assets, 'night-market', f)).toString('base64'))),
   };
   let html = read('index.html');

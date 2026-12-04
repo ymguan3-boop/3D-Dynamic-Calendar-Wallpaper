@@ -1,4 +1,4 @@
-﻿# 小公主的星球（星球桌布）— 安裝程式
+# 小公主的星球（星球桌布）— 安裝程式
 param([switch]$Quiet)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms

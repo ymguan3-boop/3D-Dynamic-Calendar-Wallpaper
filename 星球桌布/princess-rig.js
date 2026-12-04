@@ -268,6 +268,7 @@ export function createPrincess(THREE, gltfScene) {
     oval(braid, hair, [side*.007,-.206,.003], [.018,.03,.017]).rotation.z = side*.25;
   }
 
+  const crouchLegs = [];
   const swimwear = new THREE.Group();
   J.hips.add(swimwear);
   const originalBodiceMaterial = J.bodice.material;
@@ -285,9 +286,11 @@ export function createPrincess(THREE, gltfScene) {
   swimwear.add(bottom);
   for (const side of [-1,1]) {
     const x = side*.047;
-    oval(swimwear, skin, [x,-.134,0], [.042,.081,.042]);
-    oval(swimwear, skin, [x,-.246,.002], [.031,.079,.032]);
-    oval(swimwear, swimFabric, [x,-.321,.021], [.038,.027,.056]);
+    const thigh = oval(swimwear, skin, [x,-.134,0], [.042,.081,.042]);
+    const shin = oval(swimwear, skin, [x,-.246,.002], [.031,.079,.032]);
+    const shoe = oval(swimwear, swimFabric, [x,-.321,.021], [.038,.027,.056]);
+    const sock = J[side > 0 ? 'sock_L' : 'sock_R'];
+    crouchLegs.push({thigh, shin, shoe, sock, sockY:sock.position.y});
   }
   for (const [y,radius] of [[.028,.08],[-.087,.123]]) {
     const trim = new THREE.Mesh(new THREE.TorusGeometry(radius,.006,10,32), ivory);
@@ -372,7 +375,7 @@ export function createPrincess(THREE, gltfScene) {
   for (const side of [-1, 1]) {                                           // 兩側開衩：前後兩條金色滾邊
     for (const z of [-.012, .012]) { const slit = new THREE.Mesh(new THREE.CylinderGeometry(.0028, .0028, .075, 6), goldTrim); slit.position.set(side * .104, -.113, z); qipao.add(slit); }
     oval(qipao, goldTrim, [side * .105, -.075, 0], [.006, .006, .006]);
-    oval(qipao, skin, [side * .043, -.17, .004], [.026, .045, .026]);   // 裙襬下的大腿，接到白襪
+    crouchLegs.find(leg => Math.sign(leg.sock.position.x) === side).upperSock = oval(qipao, skin, [side * .043, -.17, .004], [.026, .045, .026]);   // 裙襬下的大腿，接到白襪
   }
   const qTop = new THREE.Group(); J.chest.add(qTop);                       // 胸口原點在 y=.40
   const collar = goldBand(qTop, .04, .037, .134, .166, 28);                   // 立領：金色織錦
@@ -577,18 +580,40 @@ export function createPrincess(THREE, gltfScene) {
     const sitK = 1 - Math.exp(-dt * 3);
     st.sit = (st.sit || 0) + ((p === 'sit' ? 1 : 0) - (st.sit || 0)) * sitK;
     if (st.hipsY === undefined) st.hipsY = J.hips.position.y;
-    J.hips.position.y = st.hipsY - .14 * st.sit;
-    J.skirt.scale.set(1 + .14 * st.sit, 1 - .45 * st.sit, 1 + .14 * st.sit);
+    // Two thigh/shin links rotate in opposite directions while the soles stay planted.
+    const bend = .72 * st.sit, heel = .48 * st.sit, len = .1255;
+    const drop = len * (2 - Math.cos(bend) - Math.cos(heel));
+    const back = len * (Math.sin(bend) - Math.sin(heel));
+    J.hips.position.y = st.hipsY - drop;
+    J.hips.position.z = -back;
+    for (const {thigh,shin,shoe,sock,sockY,upperSock} of crouchLegs) {
+      thigh.rotation.x = -bend;
+      shin.rotation.x = heel;
+      thigh.position.y = -.134 + len * .5 * (1 - Math.cos(bend));
+      thigh.position.z = len * .5 * Math.sin(bend);
+      shin.position.y = -.246 + drop - len * .5 * (1 - Math.cos(heel));
+      shin.position.z = .002 + back + len * .5 * Math.sin(heel);
+      shoe.position.y = -.321 + drop; shoe.position.z = .021 + back;
+      sock.rotation.x = heel;
+      sock.position.y = .021 + (sockY - .021) * Math.cos(heel);
+      sock.position.z = (sockY - .021) * Math.sin(heel);
+      const dy = .021 + .126 * Math.cos(heel) - J.hips.position.y + .125;
+      const dz = .126 * Math.sin(heel) + back;
+      upperSock.position.set(sock.position.x, -.125 + dy / 2, .004 + dz / 2);
+      upperSock.scale.y = Math.hypot(dy,dz) / 2 + .006;
+      upperSock.rotation.x = Math.atan2(-dz,-dy);
+    }
+    J.skirt.scale.set(1 + .035 * st.sit, 1 - .105 * st.sit, 1 + .055 * st.sit);
     // ---- 身體：呼吸、微微搖擺
     J.chest.scale.y = 1 + Math.sin(t * 2.1) * .012;
     J.skirt.rotation.z = Math.sin(t * 1.3) * .025 * (1 - st.sit);
     J.skirt.rotation.x = Math.sin(t * 1.1 + 1) * .015 * (1 - st.sit);
-    J.chest.rotation.x = ease(J.chest.rotation.x, p === 'pet' ? .3 : p === 'water' ? .14 : 0, k);
+    J.chest.rotation.x = ease(J.chest.rotation.x, p === 'pet' ? .3 : p === 'water' ? .14 : .15 * st.sit, k);
     J.chest.rotation.y = ease(J.chest.rotation.y, p === 'water' ? -.25 : 0, k);
     // ---- 頭
     const hx = p === 'phone' ? -.08 : p === 'stars' ? -.5 : state.birdOnHead ? -.35 : p === 'pet' ? .22 : p === 'reach' ? -.3 : 0;
     J.head.rotation.x = ease(J.head.rotation.x, hx, k);
-    J.head.rotation.z = Math.sin(t * .7) * .07 + (p === 'wave' ? .12 : 0) + (p === 'sit' ? .16 : 0) + (p === 'phone' ? -.12 : 0);
+    J.head.rotation.z = Math.sin(t * .7) * .07 + (p === 'wave' ? .12 : 0) + (.015 * st.sit) + (p === 'phone' ? -.12 : 0);
     // ---- 手臂（L 在角色左手邊 = +x）
     // 平常：手臂微微外張、手肘往前彎，手停在蓬裙外側（直直垂下會被裙子吃掉手指）
     const L = { uz: .34, ux: -.1, fz: .06, fx: -.6 }, R = { uz: -.34, ux: -.1, fz: -.06, fx: -.6 };
@@ -602,7 +627,7 @@ export function createPrincess(THREE, gltfScene) {
     if (p === 'pet') { R.ux = -1.15 + Math.sin(t * 8) * .1; R.uz = -.25; R.fx = -.5; }
     if (p === 'water') { R.ux = -1.05 + Math.sin(t * 2.4) * .08; R.uz = -.1; R.fx = -.35; }
     if (p === 'stars') { L.uz = .35; R.uz = -.35; L.ux = R.ux = .25; }          // 手背在身後抬頭看
-    if (p === 'sit') { L.ux = R.ux = -.55; L.uz = .2; R.uz = -.2; L.fx = R.fx = -.75; }   // 坐著：雙手放在膝上
+    if (p === 'sit') { L.ux = R.ux = -.54; L.uz = .52; R.uz = -.52; L.fx = R.fx = -.67; }   // 坐著：雙手放在膝上
     if (p === 'thumb') { R.ux = -.4; R.uz = -.22; R.fx = -1.35; R.fz = .05; }   // 右手比讚：前臂水平朝前、拳頭的大拇指朝上
     if (p === 'cheer') { L.ux = R.ux = -.9; L.uz = .5; R.uz = -.5; L.fx = R.fx = -1.6 + Math.sin(t * 9) * .15; }  // 雙手握拳加油
     for (const [side, q] of [['L', L], ['R', R]]) {

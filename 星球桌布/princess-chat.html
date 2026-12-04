@@ -161,7 +161,8 @@ function syncDnd() {
   ai.dnd = d; document.getElementById('dndBtn')?.classList.toggle('on', d);
 }
 async function refreshStatus() {
-  try { status = await call('/ai/status'); } catch { status = { mode: 'official', settings: {} }; }
+  // A failed status poll gives this request offline permissions without resetting the conversation.
+  try { status = await call('/ai/status'); } catch { return { mode:'official', settings:{} }; }
   { const on = status?.mode === 'personal' && !!status.cloudAllowed && !!status.cloudConfigured, p = document.getElementById('plus');
     if (p) { p.classList.toggle('off', !on); p.setAttribute('aria-disabled', String(!on)); p.title = on ? '附上圖片或文字檔，請小公主看看（也可以直接貼上或拖曳圖片）' : '要先開啟 Groq AI 才能看圖片和檔案'; } }
   if (status.mode !== 'personal' && lastMode === 'personal') {
@@ -463,13 +464,13 @@ function hideThinking() { thinkingMsg?.remove(); thinkingMsg = null; }
 function expire(card) { lock(card); add('her', '這個確認已經失效了，行程沒有變動。'); }
 let busy = false;
 async function run(fn, echo) {
-  if (busy) return; busy = true;
+  if (busy) return; busy = true; $('send').disabled = true;
   if (activeCard && echo == null) lock(activeCard);
   setState('thinking');
   const waiting = setTimeout(showThinking, 250);   // 很快就回答的不閃一下
   try { const r = await fn(); clearTimeout(waiting); hideThinking(); if (r) show(r); }
   catch (e) { clearTimeout(waiting); hideThinking(); add('her', '我剛剛出了點問題：' + (e.message || '未知錯誤')); }
-  finally { clearTimeout(waiting); hideThinking(); busy = false; if (!playing && !utterance) setState('idle'); }
+  finally { clearTimeout(waiting); hideThinking(); busy = false; $('send').disabled = false; if (!playing && !utterance) setState('idle'); }
 }
 function send(text) {
   text = String(text || '').trim(); if (busy || (!text && !pendingAttach)) return;
@@ -549,7 +550,7 @@ $('text').addEventListener('paste', e => { const it = [...(e.clipboardData?.item
 log.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); log.classList.add('drop'); } });
 log.addEventListener('dragleave', () => log.classList.remove('drop'));
 log.addEventListener('drop', e => { log.classList.remove('drop'); const file = e.dataTransfer.files?.[0]; if (file) { e.preventDefault(); pickAttach(file); } });
-$('form').onsubmit = e => { e.preventDefault(); const t = $('text').value; $('text').value = ''; send(t); };
+$('form').onsubmit = e => { e.preventDefault(); if (busy) return; const t = $('text').value; $('text').value = ''; send(t); };
 $('muteBtn').onclick = () => { ai.muted = !ai.muted; $('muteBtn').classList.toggle('on', ai.muted); if (ai.muted) stopSpeech(); saveFlags(); };
 $('dndBtn').onclick = () => { ai.dnd = !ai.dnd; $('dndBtn').classList.toggle('on', ai.dnd); saveFlags(); };
 $('clearBtn').onclick = () => { stopSpeech(); log.replaceChildren(); ai.cancel(); ai.forgetChat(); activeCard = null; };

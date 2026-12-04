@@ -3208,14 +3208,19 @@ class GLTFParser {
 
 		if ( sourceDef.bufferView !== undefined ) {
 
-			// Load binary image data from bufferView, if provided.
+			// Inline GLB images use the browser's image decoding path, permitted by img-src.
+      if (loader.isImageBitmapLoader) loader = new TextureLoader(options.manager);
+      // Load binary image data from bufferView, if provided.
 
 			sourceURI = parser.getDependency( 'bufferView', sourceDef.bufferView ).then( function ( bufferView ) {
 
-				isObjectURL = true;
-				const blob = new Blob( [ bufferView ], { type: sourceDef.mimeType } );
-				sourceURI = URL.createObjectURL( blob );
-				return sourceURI;
+				const blob = new Blob([bufferView], {type:sourceDef.mimeType});
+        return new Promise((resolve,reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
 
 			} );
 

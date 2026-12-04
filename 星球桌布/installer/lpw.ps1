@@ -1,4 +1,4 @@
-﻿# Planet wallpaper (小公主的星球) host.
+# Planet wallpaper (小公主的星球) host.
 #   -Action start    : serve the pages on 127.0.0.1, open them in Edge, put them behind the desktop icons
 #                      on the chosen screens, keep watching
 #   -Action control  : open the residents & calendar window
@@ -38,7 +38,9 @@ public static class LPW {
   [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
   public static void UseRealPixels() {
+    try { if (SetThreadDpiAwarenessContext(new IntPtr(-4)) != IntPtr.Zero) return; } catch (EntryPointNotFoundException) { }
     try { if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; } catch (EntryPointNotFoundException) { }   // PER_MONITOR_AWARE_V2 (Windows 10 1703+)
     SetProcessDPIAware();
   }
@@ -202,6 +204,12 @@ public static class LPW {
       (name.ToString() == "WorkerW" && FindChild(top, "SHELLDLL_DefView") != IntPtr.Zero);
   }
   static IntPtr ManagerButtonProc(IntPtr h, uint message, IntPtr w, IntPtr l) {
+    if (message == 0x20) { // WM_SETCURSOR on the desktop child
+      foreach (var target in cursorTargets) if (target.Value == h) {
+        SetCursor(target.Key.EndsWith(PrincessSuffix, StringComparison.Ordinal) ? phoneCursor : handCursor);
+        return new IntPtr(1);
+      }
+    }
     if (message == 0x21) return new IntPtr(3); // WM_MOUSEACTIVATE: receive the click without activating the child
     if (message == 0x201) { pressedManagerButton = h; return IntPtr.Zero; } // WM_LBUTTONDOWN
     if (message == 0x202) {
@@ -265,13 +273,18 @@ public static class LPW {
   }
   static void AddTargetBounds(Dictionary<string, RECT> targets, Dictionary<string, ButtonPosition> source, string key, string suffix, RECT window) {
     ButtonPosition button;
-    if (!source.TryGetValue(key, out button) || DateTime.UtcNow - button.Updated > TimeSpan.FromSeconds(1)) return;
+    if (!source.TryGetValue(key, out button) || DateTime.UtcNow - button.Updated > TimeSpan.FromSeconds(3)) return;
     RECT b = button.BasisPoints;
     int width = window.Right - window.Left, height = window.Bottom - window.Top;
     targets[key + suffix] = new RECT {
       Left = window.Left + width * b.Left / 10000, Top = window.Top + height * b.Top / 10000,
       Right = window.Left + width * b.Right / 10000, Bottom = window.Top + height * b.Bottom / 10000
     };
+  }
+  public static int[] ChildOrigin(IntPtr parent, int x, int y) {
+    POINT p = new POINT { X=x,Y=y };
+    if (!ScreenToClient(parent, ref p)) throw new InvalidOperationException("desktop origin");
+    return new int[] { p.X,p.Y };
   }
   static void RememberButton(Dictionary<string, ButtonPosition> targets, string key, string header) {
     if (header == null) { targets.Remove(key); return; }
@@ -297,6 +310,7 @@ public static class LPW {
     return handCursor;
   }
   static void ObserveDesktopPointer() {
+    UseRealPixels();
     IntPtr instance = GetModuleHandle(null), desktopView = IntPtr.Zero;
     WindowClass cursorClass = ManagerButtonWindowClass(instance);
     handCursor = cursorClass.Cursor; phoneCursor = LoadPhoneCursor();
@@ -376,6 +390,7 @@ public static class LPW {
   static string managerState = "{}";
   static DateTime managerUpdated;
   // Used by PlanetAi: the wallpaper stays the only writer of the calendar, AI changes are queued as commands.
+  public static string DisplaySnapshot() { return WallpaperState(); }
   internal static string WallpaperState() { lock (managerLock) return managerState; }
   internal static bool WallpaperAlive() { lock (managerLock) return DateTime.UtcNow - managerUpdated < TimeSpan.FromSeconds(4); }
   internal static int EnqueueWallpaperCommand(string json) {
@@ -660,9 +675,8 @@ function Get-Desktop {
 }
 
 function Set-Placement($h, $d, $mon) {
-  $pr = New-Object LPW+RECT
-  [void][LPW]::GetWindowRect($d.Parent, [ref]$pr)
-  $x = $mon.L - $pr.Left; $y = $mon.T - $pr.Top
+  $xy = [LPW]::ChildOrigin($d.Parent, $mon.L, $mon.T)
+  $x = $xy[0]; $y = $xy[1]
   if ($d.Raised) {
     [void][LPW]::SetWindowPos($h, $d.DefView, $x, $y, $mon.W, $mon.H, 0x10 -bor 0x20 -bor 0x40)
     if ($d.Worker -ne [IntPtr]::Zero) { [void][LPW]::SetWindowPos($d.Worker, [IntPtr]1, 0, 0, 0, 0, 0x1 -bor 0x2 -bor 0x10) }
@@ -768,8 +782,13 @@ function Open-Main {
   return $h
 }
 function Get-Mode($h) {
-  $parts = [LPW]::Title($h).Split('|')
-  if ($parts.Count -ge 3 -and $parts[2] -in @('primary', 'secondary', 'all')) { return $parts[2] }
+  # Read the main page's acknowledged display setting even when Edge decorates its title.
+  try {
+    $snapshot = [LPW]::DisplaySnapshot() | ConvertFrom-Json
+    $mode = $snapshot.'planet-wallpaper-display' | ConvertFrom-Json
+    if ($mode -in @('primary', 'secondary', 'all')) { return $mode }
+  } catch {}
+  if ([LPW]::Title($h) -match '^PlanetWallpaper\|main\|(primary|secondary|all)\b') { return $Matches[1] }
   return 'primary'
 }
 
@@ -795,10 +814,10 @@ function Sync-Windows {
   foreach ($k in $want.Keys) {
     if ($S.Mirrors.ContainsKey($k)) { continue }
     $title = $MirrorPrefix + $k
-    $h = @([LPW]::FindEdge($title, $true))[0]
+    $h = @([LPW]::FindEdge($title, $false))[0]
     if (-not $h) {
       Start-Edge ($BaseUrl + "index.html?wallpaper&mirror=$k&desktopInput=$([LPW]::InputToken)")
-      $h = Wait-Edge $title $true 60
+      $h = Wait-Edge $title $false 20
     }
     if ($h -and $h -ne [IntPtr]::Zero) {
       Start-Sleep -Milliseconds 600
@@ -916,8 +935,8 @@ switch ($Action) {
       if ($mode -ne $S.Mode -or $screens -ne $S.Screens) {
         if ($screens -ne $S.Screens -and $S.Screens) { Log "screens changed: $screens"; $S.MainKey = '' }
         $S.Mode = $mode; $S.Screens = $screens
-        Sync-Windows
       }
+      Sync-Windows
     }
   }
 }
