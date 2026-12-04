@@ -123,6 +123,9 @@
   #careNote small{display:block;margin-top:4px;font-size:11.5px;font-weight:400;color:#9a7a66}
   #careNote::after{content:"";position:absolute;left:50%;bottom:-9px;margin-left:-8px;border:8px solid transparent;border-top-color:#f2c46d;border-bottom:0}
   #careNote b{color:#b4572f}
+  #careNote .acts{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+  #careNote .acts button{font:600 13px/1 "Microsoft JhengHei UI","Noto Sans TC",sans-serif;padding:6px 10px;border-radius:12px;border:1.5px solid #f2c46d;background:#fff;color:#8a4a2a;cursor:pointer}
+  #careNote .acts button:first-child{background:#f2c46d;color:#fff}
   #calDetails{position:fixed;z-index:5;box-sizing:border-box;width:max-content;min-width:min(220px,calc(100vw - 16px));
     max-width:min(360px,calc(100vw - 16px));padding:12px 14px;border:1px solid rgba(255,240,200,.28);
     border-radius:12px;background:#191a30;color:var(--ui-text);box-shadow:0 8px 24px #0008;pointer-events:none}
@@ -3526,7 +3529,7 @@ if (desktopToken) {
       if (performance.now() - localMoveAt > 1500) hoverCalTrigger(calTargetAt(point)?.closest('.cal-trigger') || null);
       if (lastClick !== undefined && serial !== lastClick && click) {
         const target = calTargetAt(click);
-        if (target?.closest?.('#careNote')) { hideCare(); lastClick = serial; setTimeout(pollDesktopPointer, 65); return; }
+        if (target?.closest?.('#careNote')) { const btn = target.closest('button[data-care]'); if (btn) btn.click(); else hideCare(); lastClick = serial; setTimeout(pollDesktopPointer, 65); return; }
         activateCalTarget(target);
         if (target === renderer.domElement) hitPlanet(click[0],click[1]);
       }
@@ -3651,13 +3654,30 @@ function showCare(msg) {
   careNote.textContent = '';
   const who = document.createElement('b'); who.textContent = msg.kind === 'remind' ? '⏰ 小公主提醒：' : '💌 小公主：';
   const x = document.createElement('span'); x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-hidden', 'true');
-  const hint = document.createElement('small'); hint.textContent = msg.kind === 'remind' ? '點一下關閉' : '點一下關閉・點小公主可以跟她聊天';
-  careNote.append(x, who, document.createTextNode(msg.text), hint);
+  const hint = document.createElement('small'); hint.textContent = msg.actions ? '點按鈕回答，或點泡泡關閉' : msg.kind === 'remind' ? '點一下關閉' : '點一下關閉・點小公主可以跟她聊天';
+  careNote.append(x, who, document.createTextNode(msg.text));
+  if (msg.actions) {
+    const row = document.createElement('div'); row.className = 'acts';
+    for (const a of msg.actions) { const b = document.createElement('button'); b.type = 'button'; b.textContent = a.label; b.dataset.care = a.id; b.onclick = e => { e.stopPropagation(); careAct(msg, a); }; row.append(b); }
+    careNote.append(row);
+  }
+  careNote.append(hint);
   careNote.setAttribute('aria-label', '關閉小公主的' + (msg.kind === 'remind' ? '提醒' : '關心'));
   careNote.classList.add('show');
   careUntil = Date.now() + (msg.kind === 'remind' ? 120e3 : 45e3);   // 提醒留 2 分鐘、關心留 45 秒
   princeDo(msg.gesture || 'wave', 2.6); if (prince.model) prince.model.express(msg.emotion || 'happy', 3);
   princeSay(msg.kind === 'remind' ? '⏰' : '💕');
+}
+// 泡泡上的按鈕：記憶推理問的問題（登記漏記的固定行程、例行事等一下再問）
+function careAct(msg, a) {
+  if (a.id === 'add' && a.event && !MIRROR) {
+    const ok = calAdd(a.event.date, a.event.time, a.event.title, a.event.color);
+    hideCare(); if (ok) showCare({ kind: 'care', text: `好～已經幫你登記${maskTitles ? '' : '「' + a.event.title + '」'}了！`, emotion: 'happy', gesture: 'wave' });
+    return;
+  }
+  if (a.id === 'snooze' && care) { care.snooze(msg.key, a.minutes || 15); try { localStorage.setItem(CARE_KEY, JSON.stringify(care.state())); } catch {} }
+  hideCare();
+  if (a.id === 'done') { princeDo('wave', 2); if (prince.model) prince.model.express('happy', 2.5); princeSay('👍'); }
 }
 // 點泡泡（含右上角的 ×）就關閉：桌布模式由桌面點擊轉送，瀏覽器模式直接點
 function hideCare() { careNote.classList.remove('show'); careUntil = 0; }
@@ -3778,7 +3798,7 @@ function readRate() {
 readRate();
 addEventListener('storage', e => { if (e.key === FPS_KEY || e.key === null) readRate(); });
 // 開發檢查用：index.html?debug 會把場景物件掛到 window，方便量測各類物件的繪製成本
-if (PARAMS.has('debug')) window.__dbg = { scene, renderer, camera, THEMES, creatures, prince, planet, classicDecor, THREE };
+if (PARAMS.has('debug')) window.__dbg = { scene, renderer, camera, THEMES, creatures, prince, planet, classicDecor, THREE, get showCare() { return showCare; }, get loadCal() { return loadCal; } };
 let shadowTick = 0;
 function frame(now) {
   requestAnimationFrame(frame);

@@ -507,6 +507,12 @@ export function classify(rawText, ctx = {}) {
   if (d?.assumedYear) out.yearAssumed = true;
   const datePart = d?.match, timePart = t?.match;
 
+  // 每天固定時間的例行事（「每天晚上9點要吃藥」）：存成長期記憶，小公主每天時間到會問；不是登記今天一筆行程
+  if (/每天|每日|每晚|每早|天天/.test(s) && t?.time && !d?.date && !/累|煩|烦|開心|开心|難過|难过|想睡|無聊|无聊|心情|好餓|好饿|好想|討厭|讨厌|喜歡|喜欢/.test(s) && !/行程|行事曆|行事历|提醒我.*(明天|今天|下週|下周)/.test(s) && !RX.memQuery.test(s)) {
+    out.intent = 'memory_add';
+    out.memText = s.replace(/^(?:請|请|小公主)?[，,\s]*(?:你)?(?:幫我|帮我)?(?:記住|记住|記得|记得|記下|记下|記一下|记一下)?[，,：:\s]*/, '').replace(/[。！!～~]+$/, '');
+    out.routine = true; return out;
+  }
   // 記憶指令（「記住明天三點開會」這種有日期時間的還是行程）
   const memAdd = s.match(RX.memAddMe) || s.match(RX.memAdd);
   if (memAdd && !(t?.time) && !(d?.date && !/生日|紀念日|纪念日|週年|周年/.test(s)) && !RX.memQuery.test(s)) { out.intent = 'memory_add'; out.memText = memAdd[1].replace(/[。！!～~]+$/, ''); return out; }

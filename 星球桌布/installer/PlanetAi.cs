@@ -196,12 +196,32 @@ public static class PlanetAi {
     try { if (File.Exists(SettingsFile)) settings = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(SettingsFile, Encoding.UTF8)) ?? new Dictionary<string, object>(); }
     catch { settings = new Dictionary<string, object>(); }
     Default("mode", "official"); Default("hotkey", "Ctrl+Alt+P"); Default("subtitles", true); Default("maskTitles", false);
-    Default("greetCooldown", 15); Default("greetPerHour", 2); Default("cloudConsent", false); Default("voice", ""); Default("cloudStt", false); Default("city", ""); Default("memEnabled", true); Default("memAuto", false); Default("quietHours", true); Default("persona", "lively"); Default("callMe", ""); Default("memKeepDays", 0); Default("careEvery", 60); Default("remindBefore", 10); Default("dnd", false); Default("careAsk", false); Default("cloudCalendar", true); Default("gcalOn", false); Default("gcalDir", "both");
+    Default("greetCooldown", 15); Default("greetPerHour", 2); Default("cloudConsent", false); Default("voice", ""); Default("cloudStt", false); Default("city", ""); Default("memEnabled", true); Default("memAuto", false); Default("quietHours", true); Default("persona", "lively"); Default("callMe", ""); Default("memKeepDays", 0); Default("careEvery", 60); Default("remindBefore", 10); Default("dnd", false); Default("careInfer", true); Default("careAsk", false); Default("cloudCalendar", true); Default("gcalOn", false); Default("gcalDir", "both");
     if (!settings.ContainsKey("install")) settings["install"] = NewToken().Substring(0, 24);
     EnforcePolicy(); SaveSettings();
     Hotkey.Desired = Str("hotkey");
   }
   static void Default(string k, object v) { if (!settings.ContainsKey(k)) settings[k] = v; }
+  // 記憶推理：記憶裡「每天幾點做什麼」的句子交給桌布（30 秒更新一次；記憶關閉時不給）
+  static string routineCache = "[]"; static DateTime routineAt = DateTime.MinValue;
+  static string RoutineNotes(bool enabled) {
+    if (!enabled) return "[]";
+    if ((DateTime.UtcNow - routineAt).TotalSeconds < 30) return routineCache;
+    routineAt = DateTime.UtcNow;
+    var list = new List<string>();
+    try {
+      var r = PlanetMemory.List(null, null, 0, 5000); object items;
+      if (r.TryGetValue("items", out items) && items is IEnumerable<Dictionary<string, object>>)
+        foreach (var it in (IEnumerable<Dictionary<string, object>>)items) {
+          object t; if (!it.TryGetValue("text", out t) || !(t is string)) continue;
+          string text = (string)t;
+          if (text.Length <= 120 && Regex.IsMatch(text, "每天|每日|每晚|每早|天天") && Regex.IsMatch(text, "[0-9０-９一二兩三四五六七八九十]\\s*(點|時|:|：)")) list.Add(text);
+          if (list.Count >= 30) break;
+        }
+    } catch { }
+    routineCache = new JavaScriptSerializer().Serialize(list);
+    return routineCache;
+  }
   static string Str(string k) { object v; return settings.TryGetValue(k, out v) && v != null ? v.ToString() : ""; }
   static int Int(string k) { object v; return settings.TryGetValue(k, out v) && v is int ? (int)v : 0; }
   static bool Bool(string k) { object v; return settings.TryGetValue(k, out v) && v is bool && (bool)v; }
@@ -418,7 +438,7 @@ public static class PlanetAi {
       lock (sync) return AiResponse.Json(200, "{\"onPhone\":" + (((DateTime.UtcNow - lastChatPoll).TotalSeconds < 4 || (DateTime.UtcNow - lastChatRequest).TotalSeconds < 5) ? "true" : "false") + ",\"speech\":" + speech + ",\"subtitles\":" + (Bool("subtitles") ? "true" : "false") + ",\"maskTitles\":" + (Bool("maskTitles") ? "true" : "false") +
         ",\"care\":{\"every\":" + Int("careEvery") + ",\"slots\":" + json.Serialize(settings.ContainsKey("careSlots") ? settings["careSlots"] : new ArrayList()) +
         ",\"chatHours\":" + json.Serialize(settings.ContainsKey("chatHours") ? settings["chatHours"] : new ArrayList()) + ",\"before\":" + Int("remindBefore") + ",\"dnd\":" + (Bool("dnd") ? "true" : "false") +
-        ",\"remindInDnd\":true,\"quiet\":" + (Bool("quietHours") ? "true" : "false") + ",\"callMe\":" + json.Serialize(Str("callMe") ?? "") + "}}");
+        ",\"remindInDnd\":true,\"infer\":" + (Bool("careInfer") ? "true" : "false") + ",\"routines\":" + RoutineNotes(Bool("memEnabled")) + ",\"quiet\":" + (Bool("quietHours") ? "true" : "false") + ",\"callMe\":" + json.Serialize(Str("callMe") ?? "") + "}}");
     }
     var body = Parse(readBody(path == "/ai/transcribe" ? 1500000 : path == "/ai/cloud" ? 1600000 : 16384));   // /ai/cloud may carry one resized image
     if (body == null) return AiResponse.Json(400, Err(400, "bad_json"));
@@ -479,7 +499,7 @@ public static class PlanetAi {
       lock (sync) {
         string hk = S(body, "hotkey");
         if (hk != null) { if (!Hotkey.Valid(hk)) return AiResponse.Json(400, Err(400, "bad_hotkey")); settings["hotkey"] = hk; Hotkey.Desired = hk; }
-        foreach (var k in new[] { "subtitles", "maskTitles", "memEnabled", "memAuto", "quietHours", "dnd", "cloudCalendar" }) { object v; if (body.TryGetValue(k, out v) && v is bool) settings[k] = v; }
+        foreach (var k in new[] { "subtitles", "maskTitles", "memEnabled", "memAuto", "quietHours", "dnd", "careInfer", "cloudCalendar" }) { object v; if (body.TryGetValue(k, out v) && v is bool) settings[k] = v; }
         object stt; if (body.TryGetValue("cloudStt", out stt) && stt is bool) {
           // sending recordings to the cloud needs its own explicit consent
           object agree; if ((bool)stt && !(body.TryGetValue("consent", out agree) && agree is bool && (bool)agree)) return AiResponse.Json(400, Err(400, "consent_required"));
@@ -534,7 +554,7 @@ public static class PlanetAi {
   }
   static Dictionary<string, object> PublicSettings() {
     var d = new Dictionary<string, object>();
-    foreach (var k in new[] { "mode", "hotkey", "subtitles", "maskTitles", "greetCooldown", "greetPerHour", "voice", "cloudStt", "city", "memEnabled", "memAuto", "quietHours", "persona", "callMe", "memKeepDays", "careEvery", "remindBefore", "dnd", "careAsk", "careSlots", "cloudCalendar", "gcalOn", "gcalDir" }) { object v; if (settings.TryGetValue(k, out v)) d[k] = v; }
+    foreach (var k in new[] { "mode", "hotkey", "subtitles", "maskTitles", "greetCooldown", "greetPerHour", "voice", "cloudStt", "city", "memEnabled", "memAuto", "quietHours", "persona", "callMe", "memKeepDays", "careEvery", "remindBefore", "dnd", "careInfer", "careAsk", "careSlots", "cloudCalendar", "gcalOn", "gcalDir" }) { object v; if (settings.TryGetValue(k, out v)) d[k] = v; }
     return d;
   }
 

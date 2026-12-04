@@ -282,11 +282,12 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
 
   /* ---------- 長期記憶（本機加密；不送雲端） ---------- */
   const MEM_ERR = { write_failed: '記憶本剛剛存不進去，我先保留原本的內容，等一下再請我記一次好嗎？', memory_full: '我的記憶本已經滿了，請到管理視窗整理一下記憶，再請我記喔。', memory_disabled: '記憶功能目前關著喔，可以在管理視窗的「對話」打開。', bad_text: '這句話我記不下來耶，可以換個說法嗎？' };
-  async function memoryAdd(text) {
+  async function memoryAdd(text, routine) {
     if (!api.memory) return R('我現在沒辦法記東西耶。', 'sad');
     try {
       const r = await api.memory('add', { text: toTraditional(text), confirmed: true });
       if (r.conflict) return R(`我記下了「${text}」，不過這跟我之前記得的事情好像相反，請到管理視窗確認要留哪一個喔。`, 'wow', { memory: true });
+      if (routine) return R(`好喔，我記住了：「${text}」。每天到了那個時間，我會在桌布上問你一聲喔！（不想被問的話，到管理視窗關掉「記憶推理」）`, 'happy', { gesture: 'thumb', memory: true });
       return R(r.merged ? `這個我之前就記得了，已經幫你更新囉：「${text}」。` : `好喔，我記住了：「${text}」。想修改或刪除的話，可以到管理視窗的「對話」。`, 'happy', { gesture: 'thumb', memory: true });
     } catch (e) { return R(MEM_ERR[e.code] || '記憶本暫時打不開，等一下再試試看。', 'sad'); }
   }
@@ -515,7 +516,7 @@ export function createPrincessAI({ api, now = () => new Date(), random = Math.ra
       return R('你想接著聊剛才的「' + localTurn.text.slice(0,40) + '」嗎？你想知道哪一部分？');
     }
     if (p.intent === 'care_times') { ask = null; return saveCareTimes(p.slots); }
-    if (p.intent === 'memory_add') return memoryAdd(p.memText);
+    if (p.intent === 'memory_add') return memoryAdd(p.memText, p.routine);
     if (p.intent === 'memory_query') return memoryQuery(p.memText);
     if (p.intent === 'memory_forget') return memoryForget(p.memText);
     switch (p.intent) {

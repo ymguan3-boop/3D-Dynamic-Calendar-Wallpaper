@@ -187,6 +187,7 @@
     <div class="note" id="careSlotsNote" hidden></div>
     <div class="ai-row"><label>行程開始前提醒</label><select id="remindBefore"><option value="0">不要</option><option value="5">5 分鐘前</option><option value="10">10 分鐘前</option><option value="15">15 分鐘前</option><option value="30">30 分鐘前</option><option value="60">1 小時前</option><option value="custom">自訂…</option></select><input type="text" id="remindMin" maxlength="4" style="width:60px" placeholder="分鐘" hidden><button class="btn cream" id="remindSave" style="flex:none" hidden>套用</button></div>
     <div class="ai-row"><label><input type="checkbox" id="careDnd">勿擾（暫停主動問候；行程提醒照常）</label></div>
+    <div class="ai-row"><label><input type="checkbox" id="careInfer">記憶推理：固定行程漏記時前一天問我、記憶裡的每日例行事（例如「每天晚上 9 點吃藥」）到時間問我</label></div>
     <div class="ai-row"><label><input type="checkbox" id="quietOn">睡眠時段（23:00–07:00）不主動問候</label></div>
     <div class="note">關心與提醒會以對話泡泡出現在桌布的小公主頭上（只在桌面可見時看得到，不發出聲音），點一下泡泡就會關閉。同樣的間隔也用在打開對話視窗時的問候。勿擾和睡眠時段（23:00–07:00）只暫停主動問候，行程提醒照常。對話視窗的「勿擾」按鈕與這裡同步。只有「有填時間」的行程會提醒。</div>
     <div class="row">
@@ -684,7 +685,7 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
       $('careSlotsNote').hidden = !custom;
       $('careSlotsNote').textContent = !custom ? '' : slots.length ? '小公主會在這些時段主動問候：' + slots.map(x => `${x.from}～${x.to}${x.times > 1 ? `（${x.times} 次）` : ''}`).join('、') + '。想改時間，直接跟小公主說「改成中午和晚上關心我」。'
         : '還沒說喜歡的時段：小公主會照你平常來找她聊天的時間問候（剛開始先早、中、晚各一次）。想指定時間，跟她說「早上 8 點到 10 點之間問候我 2 次」。';
-      $('careDnd').checked = !!set.dnd;
+      $('careDnd').checked = !!set.dnd; $('careInfer').checked = set.careInfer !== false;
       $('careState').textContent = set.dnd ? '勿擾中' : (set.careEvery === -1 ? '自訂時段' : set.careEvery ? '每 ' + (set.careEvery >= 60 ? set.careEvery / 60 + ' 小時' : set.careEvery + ' 分鐘') + '主動問候一次' : '不主動問候');
       showKeep(set.memKeepDays ?? 0);
       $('aiHotkeyState').textContent = st.hotkeyActive ? '已啟用' : '被占用'; $('aiHotkeyState').classList.toggle('off', !st.hotkeyActive);
@@ -718,7 +719,7 @@ $('eDate').addEventListener('input', e => { e.target.nextElementSibling.textCont
     if (!(v >= 1 && v <= 1440)) return toast('請填 1 到 1440 分鐘');
     const r = await aiPost('/ai/settings', { remindBefore: v }); toast(r.ok ? `行程開始前 ${v} 分鐘提醒` : '無法變更'); loadAi();
   };
-  for (const [id, key, num] of [['careEvery', 'careEvery', 1], ['remindBefore', 'remindBefore', 1], ['careDnd', 'dnd']]) $(id).onchange = async () => {
+  for (const [id, key, num] of [['careEvery', 'careEvery', 1], ['remindBefore', 'remindBefore', 1], ['careDnd', 'dnd'], ['careInfer', 'careInfer']]) $(id).onchange = async () => {
     if (id === 'careEvery' && $(id).value === '-1') return chooseCustomCare();
     if (id === 'remindBefore' && $(id).value === 'custom') { $('remindMin').hidden = $('remindSave').hidden = false; $('remindMin').focus(); return; }
     const v = num ? Number($(id).value) : $(id).checked;
